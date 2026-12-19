@@ -988,6 +988,53 @@
                 color: #84d6ac
             }
 
+            .member .flag {
+                flex: none;
+                margin-right: 5px
+            }
+
+            .member .stream-member {
+                position: relative;
+                width: 34px;
+                min-width: 34px;
+                height: 32px;
+                overflow: visible;
+                border-radius: 6px
+            }
+
+            .stream-member.has-viewers {
+                place-items: end start;
+                padding: 4px
+            }
+
+            .stream-member .icon {
+                width: 18px;
+                height: 18px
+            }
+
+            .stream-badge {
+                position: absolute;
+                top: 0;
+                right: 0;
+                min-width: 15px;
+                height: 15px;
+                padding: 0 3px;
+                display: grid;
+                place-items: center;
+                border-radius: 12px;
+                line-height: 1;
+                font-size: 10px;
+                font-weight: 700;
+                color: #fff;
+                background: #c94d59;
+                animation: stream-badge-pulse 1.8s ease-in-out infinite alternate
+            }
+
+            @keyframes stream-badge-pulse {
+                from { opacity: .8 }
+                to { opacity: 1 }
+            }
+
             .dock-wrap {
                 background: #131418;
                 padding: 5px 5px 3px;
@@ -1344,11 +1391,38 @@
                 color: var(--green)
             }
 
+            .stream-setup .modal-body {
+                gap: 9px;
+                min-height: 0
+            }
+
+            .stream-option select {
+                border-radius: 20px;
+                padding: 7px 10px;
+                font-size: 12px
+            }
+
+            .stream-divider {
+                border: 0;
+                border-top: 1px solid #547463;
+                width: 100%;
+                margin: 2px 0
+            }
+
+            .stream-audio-switch span {
+                flex: 1;
+                min-width: 0
+            }
+
+            .stream-audio-switch input {
+                flex: none
+            }
+
             .viewer {
                 position: absolute;
                 inset: 0;
                 z-index: 3;
-                background: #030807;
+                background: #000;
                 display: flex;
                 flex-direction: column;
                 justify-content: center
@@ -1361,15 +1435,21 @@
                 inset: 0;
                 background: transparent;
                 display: grid;
-                place-items: center
+                place-items: center;
+                container-type: size
             }
 
             .sample-video {
                 display: grid;
                 width: 100%;
+                width: min(100%, 177.7778cqh);
+                height: auto;
+                min-width: 0;
+                min-height: 0;
+                overflow: hidden;
                 aspect-ratio: 16/9;
                 padding: 12px;
-                grid-template-columns: 1fr 3fr;
+                grid-template-columns: minmax(0,1fr) minmax(0,3fr);
                 gap: 7px;
                 background: #102827;
                 text-align: left;
@@ -1387,6 +1467,9 @@
                 padding: 17px 10px;
                 font-size: 15px;
                 font-weight: 770;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
                 color: #caefcf
             }
 
@@ -1397,7 +1480,7 @@
                 color: #a9ceb6
             }
 
-            .viewer-head,.viewer .dock-wrap {
+            .viewer-head,.viewer-bottom {
                 position: absolute;
                 left: 0;
                 right: 0
@@ -1409,12 +1492,100 @@
                 align-items: center;
                 justify-content: space-between;
                 padding: 7px 9px;
-                background: #000a;
-                font-size: 12px
+                background: rgb(0 0 0 / 55%);
+                color: #fff;
+                font-size: 12px;
+                transition: transform .22s ease, opacity .22s ease
             }
 
-            .viewer .dock-wrap {
-                bottom: 0
+            .viewer-head strong {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap
+            }
+
+            .viewer-bottom {
+                bottom: 0;
+                display: flex;
+                flex-direction: column;
+                align-items: flex-end;
+                pointer-events: none
+            }
+
+            .viewer-dock-slot {
+                width: 100%;
+                display: grid;
+                grid-template-rows: 1fr;
+                opacity: 1;
+                transition: grid-template-rows .22s ease, opacity .18s ease;
+                pointer-events: auto
+            }
+
+            .viewer-dock-slot > .dock-wrap {
+                min-height: 0;
+                overflow: hidden;
+                padding: 0
+            }
+
+            .viewer[data-controls=false] .viewer-head {
+                transform: translateY(-100%);
+                opacity: 0;
+                pointer-events: none
+            }
+
+            .viewer[data-controls=false] .viewer-dock-slot {
+                grid-template-rows: 0fr;
+                opacity: 0;
+                pointer-events: none
+            }
+
+            .viewer-dock-slot .dock {
+                margin: 5px 5px 3px
+            }
+
+            .live-viewers {
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
+                color: #d2d5db;
+                background: rgba(34,37,44,.88);
+                border-radius: 5px;
+                padding: 4px 7px;
+                line-height: 1.15;
+                font-size: 12px;
+                font-variant-numeric: tabular-nums;
+                margin: 0 12px 10px 0
+            }
+
+            .live-dot {
+                display: grid;
+                place-items: center;
+                width: 13px;
+                height: 13px;
+                position: relative
+            }
+
+            .live-dot::before {
+                content: '';
+                width: 6.6px;
+                height: 6.6px;
+                border-radius: 50%;
+                background: #e45464
+            }
+
+            .live-dot::after {
+                content: '';
+                position: absolute;
+                border: 1px solid #e45464;
+                width: 9px;
+                height: 9px;
+                border-radius: 50%;
+                animation: live-ring 1.05s linear infinite
+            }
+
+            @keyframes live-ring {
+                from { transform: scale(.85); opacity: .85 }
+                to { transform: scale(1.3); opacity: 0 }
             }
 
             .toast {
@@ -1438,6 +1609,11 @@
                 box-shadow: 0 0 14px #71ff9f99!important;
                 z-index: 1;
                 animation: hint-in .35s ease-out
+            }
+
+            .viewer-toggle.hint-target {
+                position: absolute;
+                z-index: auto
             }
 
             @keyframes hint-in {
@@ -1625,18 +1801,6 @@
                     flex: none
                 }
 
-                .stage-badge {
-                    display: none
-                }
-
-                .stage[data-preview=true] .stage-badge {
-                    display: inline;
-                    flex: none
-                }
-
-                .stage[data-preview=true] .stage-title {
-                    display: none
-                }
 
                 .workspace.is-complete .step-actions {
                     grid-row: 7;
@@ -1679,6 +1843,7 @@
             @media(prefers-reduced-motion:reduce) {
                 *,*::before,*::after {
                     animation: none!important;
+                    transition: none!important;
                     scroll-behavior: auto!important
                 }
             }
@@ -1739,7 +1904,6 @@
                             <span data-text="simulator"></span>
                         </span>
                         <a class="stage-current" id="stage-current" href="#step-title"></a>
-                        <span class="stage-badge" id="stage-badge"></span>
                     </div>
                     <div class="device" id="device">
                         <div class="os" aria-hidden="true">
@@ -1796,6 +1960,7 @@
                 signal: '<path d="M4 20h16V4Z" fill="currentColor" stroke="none"/>',
                 battery: '<rect x="4" y="6" width="15" height="12" rx="2"/><path d="M22 9v6M7 9h9v6H7Z" fill="currentColor"/>',
                 screen: '<rect x="2" y="4" width="20" height="14" rx="2"/><path d="M9 21h6m-3-9 4-4m-4 0h4v4"/>',
+                screenOff: '<path d="M2 4l20 16M2 7v9a2 2 0 0 0 2 2h12M7 4h13a2 2 0 0 1 2 2v8M9 21h6"/>',
                 volume: '<path d="M3 9h4l5-4v14l-5-4H3Zm13-1a6 6 0 0 1 0 8m2-10a9 9 0 0 1 0 12"/>',
                 poke: '<path d="M10 12V5a2 2 0 1 1 4 0v5l4 1a3 3 0 0 1 2 3l-1 5H9l-4-5a2 2 0 0 1 3-2l2 2Z"/>',
                 group: '<circle cx="10" cy="8" r="3"/><path d="M3 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2m0-15a3 3 0 0 1 0 6m3 9v-2a5 5 0 0 0-2-4"/>',
@@ -1813,7 +1978,7 @@
             }
             const text = {
                 brand: words('Руководство', 'User Guide'),
-                version: words('Android · версия 0.11.0', 'Android · version 0.11.0'),
+                version: words('Android · версия 0.11.0 (550)', 'Android · version 0.11.0 (550)'),
                 heading: words('Руководство по UI для TS3X Client', 'TS3X Client App UI Guide'),
                 lead: words('Пройдите основные сценарии в интерактивном приложении.', 'Try the essential workflows in an interactive app.'),
                 simulator: words('Модель UI', 'App UI Model'),
@@ -1880,7 +2045,7 @@
                 unmute: words('Включить микрофон', 'Unmute'),
                 muted: words('Микрофон заглушен', 'Microphone muted'),
                 push: words('Активация по нажатию', 'Push to talk'),
-                voice: words('Активация голосом', 'Voice activation'),
+                voice: words('Активация голосом', 'Voice activated'),
                 transmitting: words('Передача', 'Transmitting'),
                 shareServer: words('Поделиться сервером', 'Share server'),
                 channelChat: words('Чат канала', 'Channel chat'),
@@ -1903,13 +2068,13 @@
                 awayMessage: words('Сообщение об отсутствии', 'Away message'),
                 awayExample: words('Скоро вернусь', 'Back soon'),
                 shareScreen: words('Демонстрация экрана', 'Share screen'),
-                stopScreen: words('Остановить демонстрацию', 'Stop screen sharing'),
+                stopScreen: words('Остановить трансляцию', 'Stop sharing'),
                 watch: words('Смотреть трансляцию', 'Watch stream'),
                 watchClose: words('Закрыть трансляцию', 'Close stream'),
                 capture: words('Начать запись или трансляцию экрана?', 'Start recording or casting your screen?'),
-                captureInfo: words('Приложение Android запрашивает разрешение на захват экрана.', 'The App requests for screen capture permission here.'),
+                captureInfo: words('В Android разрешите захват экрана. Начиная с Android 14 можно выбрать отдельное приложение, если это доступно в системном диалоге.', 'On Android, allow screen capture. On Android 14 and later, you can select a single app when available in the system prompt.'),
                 start: words('Начать', 'Start now'),
-                sampleFrame: words('Образец экрана', 'Screen sample'),
+                sampleFrame: words('Пример изображения', 'Sample frame'),
                 tapStream: words('Показать или скрыть панель', 'Show or hide controls'),
                 stageLabel: words('Модель Android', 'Android Model'),
                 systemShare: words('Ссылка на пример сервера', 'Sample server link'),
@@ -1927,7 +2092,20 @@
                 messageExample: words('Всем привет!', 'Hello, everyone!'),
                 privateExample: words('Привет, Nova!', 'Hi, Nova!'),
                 pokeSent: words('Poke отправлен.', 'Poke sent.'),
-                approx: words('Учебная сборка', 'Test build')
+                streamSetup: words('Настройки трансляции', 'Stream settings'),
+                streamStart: words('Начать трансляцию', 'Start sharing'),
+                streamResolution: words('Максимальное разрешение', 'Maximum resolution'),
+                streamFps: words('Частота кадров', 'Frame rate'),
+                streamVideoRate: words('Битрейт видео', 'Video bitrate'),
+                streamAudioRate: words('Битрейт аудио', 'Audio bitrate'),
+                streamSystemAudio: words('Транслировать звук системы', 'Share system audio'),
+                streamAudioHint: words('Звук медиа и игр из других приложений, разрешающих захват, даже при показе одного приложения. Микрофон и голосовой чат работают отдельно.', 'Includes permitted media and game audio from other apps, even with single-app video sharing. Voice chat and the microphone remain separate.'),
+                streamQualityHint: words('Битрейты и частота кадров — предельные значения для каждого зрителя. Качество зависит от устройства и соединения.', 'Bitrates and frame rate are maximums per viewer. Actual quality depends on the device and connection.'),
+                streamSameChannel: words('Для просмотра трансляции перейдите в канал её автора.', 'Join the publisher’s channel to watch this stream.'),
+                captureScope: words('Что показать', 'Choose what to share'),
+                captureFull: words('Весь экран', 'Entire screen'),
+                captureSingle: words('Одно приложение', 'A single app'),
+                viewerCount: words('Зрителей', 'Viewers')
             };
             const str = key => text[key]?.[language] ?? key;
             const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
@@ -1968,7 +2146,23 @@
                 note: words(noteRu, noteEn),
                 sample
             });
-            const lessons = [lesson('connect', 'Сервер', 'Server', [entry('add', 'add', 'Добавьте сервер', 'Add a server', 'Нажмите «+ Добавить» в правом верхнем углу приложения.', 'Select “+ Add” in the upper right of the app.', 'На этом экране можно также открыть настройки и изменить никнейм в разделе «Идентификатор и клиент».', 'You can also open Settings here and change your nickname under “Identity & Client”.'), entry('valid-host', 'host', 'Укажите адрес', 'Enter a server address', 'В поле «Хост / IP» введите голосовой адрес сервера. Попробуйте учебный адрес voice.example.org:9994.', 'In “Host / IP”, enter the voice server address. Try the sample address voice.example.org:9994.', 'Порт из адреса имеет приоритет. Если порт указан отдельно, по умолчанию используется 9987. Пароль нужен только для закрытого сервера.', 'A port in the address takes precedence. The separate port defaults to 9987. Enter a password if your server requires one.', 'host'), entry('save-profile', 'save-profile', 'Сохраните профиль', 'Save the profile', 'Проверьте адрес и нажмите «Сохранить».', 'Check the address and select “Save”.', 'Название помогает различать серверы в списке.', 'A name helps identify the server in your list.'), entry('connect', 'connect', 'Подключитесь', 'Connect', 'Нажмите «Подключиться» на карточке сервера.', 'Select “Connect” on the server card.', 'При первом запуске разрешите доступ к микрофону для голосовой связи и уведомления для фоновых событий.', 'On first launch, grant microphone access for voice and notification access for background events.')], 'Вы сохранили профиль и открыли дерево каналов.', 'You saved a profile and opened the channel tree.'), lesson('invite', 'Приглашение', 'Invite', [entry('invite', 'invite', 'Откройте приглашение', 'Open an invite', 'На экране сохранённых серверов нажмите «Ссылка-приглашение».', 'On the “Saved servers” screen, select “Invite Link”.', 'В приложении можно импортировать ссылки TS3X и поддерживаемые ссылки tmspk.gg.', 'The app can import TS3X links and supported tmspk.gg invitations.'), entry('valid-invite', 'invite-value', 'Вставьте ссылку', 'Paste the invite link', 'Воспользуйтесь кнопкой «Вставить пример» или введите учебную ссылку в поле.', 'Use “Insert example” or enter the sample link in the field.', 'Ссылки с паролем передают данные для входа. Делитесь ими только с теми, кому нужен доступ.', 'Invite links that include a password carry the server credentials. Share them with the intended participants.', 'invite'), entry('import', 'import', 'Добавьте сервер из ссылки', 'Import the server', 'Нажмите «Добавить сервер» и найдите импортированный профиль в списке.', 'Select “Add server” and find the imported profile in the list.', 'После импорта для входа используйте кнопку «Подключиться» на карточке.', 'To join after importing, select “Connect” on the server card.')], 'Сервер из приглашения появился в списке.', 'The invited server is now in your list.'), lesson('channels', 'Каналы', 'Channels', [entry('preview', 'channel-gaming', 'Откройте сведения о канале', 'Preview a channel', 'Один раз нажмите «Команды». Над деревом появится описание канала.', 'Select “Squads” once. Its description appears above the channel tree.', 'Точка отмечает канал, в котором вы находитесь. Выбранный для просмотра канал может быть другим.', 'The dot marks your current channel. You can preview another channel while remaining in the current one.'), entry('join', 'channel-gaming', 'Войдите в канал', 'Join a channel', 'Дважды быстро нажмите «Команды», чтобы войти. С клавиатуры нажмите Enter дважды.', 'Double-click or double-tap “Squads” to join. With a keyboard, press Enter twice.', 'Если канал закрыт, приложение предложит ввести пароль.', 'If the channel is locked, the app prompts for a password.'), entry('collapse', 'expand-gaming', 'Сверните вложенные каналы', 'Collapse nested channels', 'Нажмите стрелку слева от «Команды». «Комната 1» скроется.', 'Select the arrow to the left of “Squads”. “Room 1” will collapse.', 'Повторное нажатие снова разворачивает ветку.', 'Select the arrow again to expand the branch.')], 'Вы открыли описание, вошли в канал и свернули ветку.', 'You previewed a channel, joined it and collapsed a branch.'), lesson('voice', 'Голос', 'Voice', [entry('settings', 'audio-settings', 'Откройте настройки звука', 'Open audio settings', 'Нажмите шестерёнку в нижней панели.', 'Select the gear in the bottom control bar.', 'В этом разделе также можно выбрать микрофон и устройство воспроизведения.', 'You can also choose your microphone and playback device here.'), entry('pick-ptt', 'pick-ptt', 'Выберите Push-to-Talk', 'Choose Push-to-Talk', 'Нажмите Push-to-Talk в секции «Аудио».', 'Select Push-to-Talk under “Audio”.', 'В режиме AlwaysOn голос передаётся, когда уровень сигнала превышает заданный порог.', 'In AlwaysOn mode, voice is sent when the signal crosses the activation threshold.'), entry('save-settings', 'save-settings', 'Примените режим', 'Save the audio mode', 'Нажмите «Сохранить». В панели управления появится PTT.', 'Select “Save”. The PTT button appears in the bottom bar.', 'В приложении PTT также может быть доступен через уведомление активной сессии.', 'PTT can also be available from the active session notification.'), entry('ptt', 'ptt', 'Удерживайте PTT', 'Hold Push-to-Talk', 'Зажмите PTT примерно на секунду. Кнопка покажет ON AIR. Отпустите её, чтобы завершить передачу. С клавиатуры удерживайте пробел.', 'Hold PTT for about a second until it shows ON AIR. Release to stop transmitting. With a keyboard, hold Space.', 'Зелёное кольцо вокруг вашего аватара показывает передачу голоса.', 'The green ring around your avatar indicates voice transmission.'), entry('mute', 'mic', 'Выключите микрофон', 'Mute the microphone', 'Нажмите значок микрофона. Повторное нажатие возвращает звук микрофона.', 'Select the microphone icon. Select it again to unmute.', 'В учебном режиме кнопки работают без доступа к микрофону.', 'Practice controls work without accessing your microphone.')], 'Вы настроили PTT, попробовали передачу и отключили микрофон.', 'You set up PTT, tried transmitting and muted your microphone.'), lesson('chat', 'Чат', 'Chat', [entry('chat', 'channel-chat', 'Откройте чат канала', 'Open channel chat', 'Нажмите значок сообщения справа на карточке канала.', 'Select the message icon on the right of the channel card.', 'Чтобы отправить сообщение в канал, сначала войдите в него двойным нажатием.', 'To send a channel message, double-tap the channel to join it first.'), entry('send-channel', 'chat-input', 'Отправьте сообщение', 'Send a channel message', 'Введите текст и нажмите кнопку отправки. Можно воспользоваться кнопкой «Вставить пример».', 'Type a message and select Send. You can also use “Insert example”.', 'Учебное сообщение появится в окне чата.', 'Your practice message will appear in the chat window.', 'message'), entry('close-chat', 'close-chat', 'Вернитесь к списку участников', 'Return to the participant list', 'Закройте чат кнопкой × справа от заголовка.', 'Close chat using the × at the right of the header.', '', ''), entry('member-nova', 'member-nova', 'Откройте меню участника', 'Open a participant’s menu', 'Нажмите на строку Nova в списке участников.', 'Select Nova in the participant list.', '', ''), entry('pm', 'private-chat', 'Перейдите к личным сообщениям', 'Open private messages', 'В меню Nova выберите «Сообщения».', 'Select “Messages” in Nova’s menu.', 'Личные сообщения доступны между участниками подключённого сервера.', 'Private messages are available between participants on the connected server.'), entry('send-private', 'chat-input', 'Отправьте личное сообщение', 'Send a private message', 'Введите сообщение и нажмите кнопку отправки.', 'Type your message and select Send.', '', '', 'private')], 'Вы отправили учебные сообщения в канал и лично Nova.', 'You sent a practice message to the channel and a private message to Nova.'), lesson('people', 'Участники', 'People', [entry('member-nova', 'member-nova', 'Выберите участника', 'Choose a participant', 'Нажмите на строку Nova.', 'Select Nova’s row.', 'В меню доступны Poke, информация о соединении и действия с группами в пределах серверных разрешений.', 'The menu also offers Poke, connection information and group actions, subject to server permissions.'), entry('volume', 'volume', 'Откройте громкость участника', 'Open participant volume', 'Нажмите «Регулировать громкость».', 'Select “Adjust volume”.', 'Настройка действует для выбранного участника.', 'This setting applies to the selected participant.'), entry('volume-changed', 'volume-slider', 'Измените громкость', 'Adjust the volume', 'Передвиньте ползунок, например до 70%.', 'Move the slider, for example to 70%.', 'Кнопка 100% (Reset) возвращает стандартную громкость.', '“100% (Reset)” restores the default volume.'), entry('close-member', 'close-modal', 'Закройте меню', 'Close the menu', 'Нажмите × вверху окна.', 'Select × at the top of the dialog.', '', ''), entry('member-mika', 'member-mika', 'Откройте свой профиль', 'Open your own profile', 'Нажмите на свою строку Mika в текущем канале.', 'Select your own row, Mika, in the current channel.', '', ''), entry('away', 'away', 'Настройте статус AFK', 'Open away status', 'Выберите «Переключить состояние „Отошёл“».', 'Select “Toggle away status”.', '', ''), entry('away-on', 'away-toggle', 'Включите статус «Отошёл»', 'Enable Away', 'Включите переключатель Away (AFK). При желании добавьте короткое сообщение.', 'Turn on Away (AFK). You can also enter a short message.', '', ''), entry('away-save', 'away-save', 'Примените статус', 'Apply your status', 'Нажмите «Применить». Ваша строка покажет статус AFK.', 'Select “Apply”. Your row will show the AFK status.', '', '')], 'Вы настроили громкость участника и установили AFK.', 'You adjusted a participant’s volume and set your Away status.'), lesson('monitor', 'Мониторинг', 'Monitoring', [entry('edit', 'edit', 'Откройте настройки сервера', 'Edit a server profile', 'На карточке сервера нажмите «Изменить».', 'Select “Edit” on the server card.', 'Мониторинг задаётся отдельно для каждого сохранённого сервера.', 'Monitoring is enabled separately for each saved server.'), entry('monitor-on', 'monitor-toggle', 'Включите мониторинг', 'Enable periodic monitoring', 'Включите переключатель периодического мониторинга. Поле ID каналов можно оставить пустым.', 'Turn on periodic monitoring. You can leave the channel IDs field blank.', 'Пустое поле включает проверку всех каналов.', 'A blank field includes all channels.'), entry('save-profile', 'save-profile', 'Сохраните настройку', 'Save the setting', 'Нажмите «Сохранить». На карточке загорится ● MON.', 'Select “Save”. The card shows ● MON.', 'Если Android ограничивает фоновую работу, приложение предложит открыть настройки батареи.', 'If Android restricts background activity, the app offers to open battery settings.'), entry('settings', 'settings', 'Откройте общий интервал', 'Open the global settings', 'Нажмите шестерёнку на экране серверов.', 'Select the gear on the saved servers screen.', 'Интервал мониторинга задаётся сразу для всех профилей.', 'The interval applies to all monitored profiles.'), entry('interval', 'interval', 'Выберите интервал', 'Choose an interval', 'В разделе «Мониторинг» выберите другой интервал.', 'Choose a different interval under “Monitoring”.', 'Проверки периодические. Короткий визит пользователя между проверками может остаться незамеченным.', 'Checks are periodic, so a brief user visit between checks can be missed.'), entry('save-settings', 'save-settings', 'Сохраните интервал', 'Save the interval', 'Нажмите «Сохранить». Карточка покажет новый график.', 'Select “Save”. The card shows the updated schedule.', '', '')], 'Мониторинг включён, на карточке виден выбранный интервал.', 'Monitoring is enabled and the chosen interval is shown on the card.'), lesson('streams', 'Трансляции', 'Streams', [entry('watch', 'watch', 'Откройте трансляцию', 'Open a stream', 'Нажмите значок экрана справа от значков Nova.', 'Select the screen icon next to Nova’s badges.', 'Функция показана по отдельной сборке 0.10.5-dev с Screen Share. Требуется совместимый сервер с расширением stream_p2p.', 'This lesson uses the separate 0.10.9-dev Screen Share build. A compatible server with the stream_p2p extension is required.'), entry('hide', 'viewer-toggle', 'Спрячьте панель', 'Hide the control bar', 'Нажмите на окно воспроизведения. Нижняя панель скроется.', 'Select the playback area. The bottom bar will hide.', '', ''), entry('show', 'viewer-toggle', 'Верните панель', 'Show the control bar', 'Нажмите на окно воспроизведения ещё раз.', 'Select the playback area again.', '', ''), entry('close-viewer', 'watch-close', 'Выйдите из просмотра', 'Close the stream', 'Нажмите × вверху окна трансляции.', 'Select × at the top of the stream.', '', ''), entry('share-screen', 'share-screen', 'Начните свою трансляцию', 'Start sharing your screen', 'Нажмите значок демонстрации в нижней панели.', 'Select the screen sharing icon in the bottom bar.', '', ''), entry('capture', 'capture', 'Подтвердите запуск', 'Confirm screen sharing', 'Подтвердите запуск в окне. На Android вид системного запроса зависит от версии ОС.', 'Confirm in the dialog. On Android, the system prompt varies by OS version.', '', ''), entry('stop-screen', 'share-screen', 'Остановите трансляцию', 'Stop sharing', 'Снова нажмите значок демонстрации в нижней панели.', 'Select the screen sharing icon in the bottom bar again.', '', '')], 'Вы попробовали просмотр и управление своей трансляцией.', 'You practiced watching a stream and controlling your own.')];
+            const lessons = [lesson('connect', 'Сервер', 'Server', [entry('add', 'add', 'Добавьте сервер', 'Add a server', 'Нажмите «+ Добавить» в правом верхнем углу приложения.', 'Select “+ Add” in the upper right of the app.', 'На этом экране можно также открыть настройки и изменить никнейм в разделе «Идентификатор и клиент».', 'You can also open Settings here and change your nickname under “Identity & Client”.'), entry('valid-host', 'host', 'Укажите адрес', 'Enter a server address', 'В поле «Хост / IP» введите голосовой адрес сервера. Попробуйте учебный адрес voice.example.org:9994.', 'In “Host / IP”, enter the voice server address. Try the sample address voice.example.org:9994.', 'Порт из адреса имеет приоритет. Если порт указан отдельно, по умолчанию используется 9987. Пароль нужен только для закрытого сервера.', 'A port in the address takes precedence. The separate port defaults to 9987. Enter a password if your server requires one.', 'host'), entry('save-profile', 'save-profile', 'Сохраните профиль', 'Save the profile', 'Проверьте адрес и нажмите «Сохранить».', 'Check the address and select “Save”.', 'Название помогает различать серверы в списке.', 'A name helps identify the server in your list.'), entry('connect', 'connect', 'Подключитесь', 'Connect', 'Нажмите «Подключиться» на карточке сервера.', 'Select “Connect” on the server card.', 'При первом запуске разрешите доступ к микрофону для голосовой связи и уведомления для фоновых событий.', 'On first launch, grant microphone access for voice and notification access for background events.')], 'Вы сохранили профиль и открыли дерево каналов.', 'You saved a profile and opened the channel tree.'), lesson('invite', 'Приглашение', 'Invite', [entry('invite', 'invite', 'Откройте приглашение', 'Open an invite', 'На экране сохранённых серверов нажмите «Ссылка-приглашение».', 'On the “Saved servers” screen, select “Invite Link”.', 'В приложении можно импортировать ссылки TS3X и поддерживаемые ссылки tmspk.gg.', 'The app can import TS3X links and supported tmspk.gg invitations.'), entry('valid-invite', 'invite-value', 'Вставьте ссылку', 'Paste the invite link', 'Воспользуйтесь кнопкой «Вставить пример» или введите учебную ссылку в поле.', 'Use “Insert example” or enter the sample link in the field.', 'Ссылки с паролем передают данные для входа. Делитесь ими только с теми, кому нужен доступ.', 'Invite links that include a password carry the server credentials. Share them with the intended participants.', 'invite'), entry('import', 'import', 'Добавьте сервер из ссылки', 'Import the server', 'Нажмите «Добавить сервер» и найдите импортированный профиль в списке.', 'Select “Add server” and find the imported profile in the list.', 'После импорта для входа используйте кнопку «Подключиться» на карточке.', 'To join after importing, select “Connect” on the server card.')], 'Сервер из приглашения появился в списке.', 'The invited server is now in your list.'), lesson('channels', 'Каналы', 'Channels', [entry('preview', 'channel-gaming', 'Откройте сведения о канале', 'Preview a channel', 'Один раз нажмите «Команды». Над деревом появится описание канала.', 'Select “Squads” once. Its description appears above the channel tree.', 'Точка отмечает канал, в котором вы находитесь. Выбранный для просмотра канал может быть другим.', 'The dot marks your current channel. You can preview another channel while remaining in the current one.'), entry('join', 'channel-gaming', 'Войдите в канал', 'Join a channel', 'Дважды быстро нажмите «Команды», чтобы войти. С клавиатуры нажмите Enter дважды.', 'Double-click or double-tap “Squads” to join. With a keyboard, press Enter twice.', 'Если канал закрыт, приложение предложит ввести пароль.', 'If the channel is locked, the app prompts for a password.'), entry('collapse', 'expand-gaming', 'Сверните вложенные каналы', 'Collapse nested channels', 'Нажмите стрелку слева от «Команды». «Комната 1» скроется.', 'Select the arrow to the left of “Squads”. “Room 1” will collapse.', 'Повторное нажатие снова разворачивает ветку.', 'Select the arrow again to expand the branch.')], 'Вы открыли описание, вошли в канал и свернули ветку.', 'You previewed a channel, joined it and collapsed a branch.'), lesson('voice', 'Голос', 'Voice', [entry('settings', 'audio-settings', 'Откройте настройки звука', 'Open audio settings', 'Нажмите шестерёнку в нижней панели.', 'Select the gear in the bottom control bar.', 'В этом разделе также можно выбрать микрофон и устройство воспроизведения.', 'You can also choose your microphone and playback device here.'), entry('pick-ptt', 'pick-ptt', 'Выберите Push-to-Talk', 'Choose Push-to-Talk', 'Нажмите Push-to-Talk в секции «Аудио».', 'Select Push-to-Talk under “Audio”.', 'В режиме AlwaysOn голос передаётся, когда уровень сигнала превышает заданный порог.', 'In AlwaysOn mode, voice is sent when the signal crosses the activation threshold.'), entry('save-settings', 'save-settings', 'Примените режим', 'Save the audio mode', 'Нажмите «Сохранить». В панели управления появится PTT.', 'Select “Save”. The PTT button appears in the bottom bar.', 'В приложении PTT также может быть доступен через уведомление активной сессии.', 'PTT can also be available from the active session notification.'), entry('ptt', 'ptt', 'Удерживайте PTT', 'Hold Push-to-Talk', 'Зажмите PTT примерно на секунду. Кнопка покажет ON AIR. Отпустите её, чтобы завершить передачу. С клавиатуры удерживайте пробел.', 'Hold PTT for about a second until it shows ON AIR. Release to stop transmitting. With a keyboard, hold Space.', 'Зелёное кольцо вокруг вашего аватара показывает передачу голоса.', 'The green ring around your avatar indicates voice transmission.'), entry('mute', 'mic', 'Выключите микрофон', 'Mute the microphone', 'Нажмите значок микрофона. Повторное нажатие возвращает звук микрофона.', 'Select the microphone icon. Select it again to unmute.', 'В учебном режиме кнопки работают без доступа к микрофону.', 'Practice controls work without accessing your microphone.')], 'Вы настроили PTT, попробовали передачу и отключили микрофон.', 'You set up PTT, tried transmitting and muted your microphone.'), lesson('chat', 'Чат', 'Chat', [entry('chat', 'channel-chat', 'Откройте чат канала', 'Open channel chat', 'Нажмите значок сообщения справа на карточке канала.', 'Select the message icon on the right of the channel card.', 'Чтобы отправить сообщение в канал, сначала войдите в него двойным нажатием.', 'To send a channel message, double-tap the channel to join it first.'), entry('send-channel', 'chat-input', 'Отправьте сообщение', 'Send a channel message', 'Введите текст и нажмите кнопку отправки. Можно воспользоваться кнопкой «Вставить пример».', 'Type a message and select Send. You can also use “Insert example”.', 'Учебное сообщение появится в окне чата.', 'Your practice message will appear in the chat window.', 'message'), entry('close-chat', 'close-chat', 'Вернитесь к списку участников', 'Return to the participant list', 'Закройте чат кнопкой × справа от заголовка.', 'Close chat using the × at the right of the header.', '', ''), entry('member-nova', 'member-nova', 'Откройте меню участника', 'Open a participant’s menu', 'Нажмите на строку Nova в списке участников.', 'Select Nova in the participant list.', '', ''), entry('pm', 'private-chat', 'Перейдите к личным сообщениям', 'Open private messages', 'В меню Nova выберите «Сообщения».', 'Select “Messages” in Nova’s menu.', 'Личные сообщения доступны между участниками подключённого сервера.', 'Private messages are available between participants on the connected server.'), entry('send-private', 'chat-input', 'Отправьте личное сообщение', 'Send a private message', 'Введите сообщение и нажмите кнопку отправки.', 'Type your message and select Send.', '', '', 'private')], 'Вы отправили учебные сообщения в канал и лично Nova.', 'You sent a practice message to the channel and a private message to Nova.'), lesson('people', 'Участники', 'People', [entry('member-nova', 'member-nova', 'Выберите участника', 'Choose a participant', 'Нажмите на строку Nova.', 'Select Nova’s row.', 'В меню доступны Poke, информация о соединении и действия с группами в пределах серверных разрешений.', 'The menu also offers Poke, connection information and group actions, subject to server permissions.'), entry('volume', 'volume', 'Откройте громкость участника', 'Open participant volume', 'Нажмите «Регулировать громкость».', 'Select “Adjust volume”.', 'Настройка действует для выбранного участника.', 'This setting applies to the selected participant.'), entry('volume-changed', 'volume-slider', 'Измените громкость', 'Adjust the volume', 'Передвиньте ползунок, например до 70%.', 'Move the slider, for example to 70%.', 'Кнопка 100% (Reset) возвращает стандартную громкость.', '“100% (Reset)” restores the default volume.'), entry('close-member', 'close-modal', 'Закройте меню', 'Close the menu', 'Нажмите × вверху окна.', 'Select × at the top of the dialog.', '', ''), entry('member-mika', 'member-mika', 'Откройте свой профиль', 'Open your own profile', 'Нажмите на свою строку Mika в текущем канале.', 'Select your own row, Mika, in the current channel.', '', ''), entry('away', 'away', 'Настройте статус AFK', 'Open away status', 'Выберите «Переключить состояние „Отошёл“».', 'Select “Toggle away status”.', '', ''), entry('away-on', 'away-toggle', 'Включите статус «Отошёл»', 'Enable Away', 'Включите переключатель Away (AFK). При желании добавьте короткое сообщение.', 'Turn on Away (AFK). You can also enter a short message.', '', ''), entry('away-save', 'away-save', 'Примените статус', 'Apply your status', 'Нажмите «Применить». Ваша строка покажет статус AFK.', 'Select “Apply”. Your row will show the AFK status.', '', '')], 'Вы настроили громкость участника и установили AFK.', 'You adjusted a participant’s volume and set your Away status.'), lesson('monitor', 'Мониторинг', 'Monitoring', [entry('edit', 'edit', 'Откройте настройки сервера', 'Edit a server profile', 'На карточке сервера нажмите «Изменить».', 'Select “Edit” on the server card.', 'Мониторинг задаётся отдельно для каждого сохранённого сервера.', 'Monitoring is enabled separately for each saved server.'), entry('monitor-on', 'monitor-toggle', 'Включите мониторинг', 'Enable periodic monitoring', 'Включите переключатель периодического мониторинга. Поле ID каналов можно оставить пустым.', 'Turn on periodic monitoring. You can leave the channel IDs field blank.', 'Пустое поле включает проверку всех каналов.', 'A blank field includes all channels.'), entry('save-profile', 'save-profile', 'Сохраните настройку', 'Save the setting', 'Нажмите «Сохранить». На карточке загорится ● MON.', 'Select “Save”. The card shows ● MON.', 'Если Android ограничивает фоновую работу, приложение предложит открыть настройки батареи.', 'If Android restricts background activity, the app offers to open battery settings.'), entry('settings', 'settings', 'Откройте общий интервал', 'Open the global settings', 'Нажмите шестерёнку на экране серверов.', 'Select the gear on the saved servers screen.', 'Интервал мониторинга задаётся сразу для всех профилей.', 'The interval applies to all monitored profiles.'), entry('interval', 'interval', 'Выберите интервал', 'Choose an interval', 'В разделе «Мониторинг» выберите другой интервал.', 'Choose a different interval under “Monitoring”.', 'Проверки периодические. Короткий визит пользователя между проверками может остаться незамеченным.', 'Checks are periodic, so a brief user visit between checks can be missed.'), entry('save-settings', 'save-settings', 'Сохраните интервал', 'Save the interval', 'Нажмите «Сохранить». Карточка покажет новый график.', 'Select “Save”. The card shows the updated schedule.', '', '')], 'Мониторинг включён, на карточке виден выбранный интервал.', 'Monitoring is enabled and the chosen interval is shown on the card.'), lesson('streams', 'Трансляции', 'Streams', [
+                entry("watch", "watch", "Откройте трансляцию", "Open a stream", "Нажмите зелёный значок экрана в строке Nova перед значками ролей и страны.", "Select the green screen icon in Nova’s row, before the role and country badges.", "Требуется совместимый сервер TeamSpeak 6 с поддержкой STREAM_P2P. Смотреть трансляцию можно из канала её автора. Красный счётчик показывает число зрителей; при нуле он скрыт.", "A compatible TeamSpeak 6 server with STREAM_P2P support is required. Join the publisher’s channel to watch. The red badge shows the viewer count and is hidden at zero."),
+                entry("hide", "viewer-toggle", "Скройте элементы управления", "Hide the controls", "Нажмите на изображение или чёрное поле вокруг него. Обе панели скроются.", "Tap the video or black area around it. Both control bars will hide.", "Изображение целиком помещается в окно с сохранением пропорций. Счётчик зрителей остаётся в правом нижнем углу.", "The full video fits the window without cropping. The viewer count stays in the bottom-right corner."),
+                entry("show", "viewer-toggle", "Верните элементы управления", "Show the controls", "Нажмите на окно трансляции ещё раз.", "Tap the stream again.", "Полупрозрачная верхняя панель и нижние элементы управления накладываются поверх изображения. Кадр не меняет размер и положение, счётчик поднимается над нижней панелью.", "The translucent top bar and bottom controls appear over the video. The frame stays in place at the same size, and the counter moves above the bottom bar."),
+                entry("close-viewer", "watch-close", "Закройте просмотр", "Close the stream", "Нажмите × в правом верхнем углу.", "Select × in the top-right corner.", "Вы вернётесь к дереву каналов, не отключаясь от голосового чата.", "You return to the channel tree without leaving voice chat."),
+                entry("share-screen", "share-screen", "Откройте настройки трансляции", "Open stream settings", "Нажмите самый левый значок из четырёх элементов управления в нижней панели.", "Select the leftmost of the four controls in the bottom bar.", "Слева направо: демонстрация экрана, микрофон, PTT (или индикатор уровня в AlwaysOn), настройки.", "From left to right: screen sharing, microphone, PTT (or the level meter in AlwaysOn), settings."),
+                entry("stream-resolution", "stream-resolution", "Выберите разрешение", "Choose a resolution", "Измените максимальное разрешение, например на 1920 пикселей.", "Change the maximum resolution, for example to 1920 px.", "Размер задаёт длинную сторону кадра и не растягивает исходное изображение.", "This limits the long edge of the frame without stretching the original image."),
+                entry("stream-fps", "stream-fps", "Выберите частоту кадров", "Choose a frame rate", "Измените частоту кадров, например на 30 FPS.", "Change the frame rate, for example to 30 FPS.", "Более высокая частота повышает плавность, но увеличивает нагрузку на устройство и сеть.", "A higher frame rate improves motion but increases device and network load."),
+                entry("stream-video-bitrate", "stream-video-bitrate", "Настройте битрейт видео", "Set the video bitrate", "Измените битрейт видео, например на 2500 кбит/с.", "Change the video bitrate, for example to 2500 kbit/s.", "Это верхний предел на одного зрителя, а не гарантированная скорость.", "This is a maximum per viewer, not a guaranteed transfer rate."),
+                entry("stream-audio-toggle", "stream-audio-toggle", "Включите системный звук", "Enable system audio", "Включите переключатель «Транслировать звук системы».", "Enable “Share system audio”.", "Захват доступен с Android 10 и зависит от разрешений источника. По умолчанию он выключен перед новой трансляцией. Микрофон работает отдельно.", "System audio capture requires Android 10 or later and permission from the source app. It is off by default for each new broadcast. The microphone remains separate."),
+                entry("stream-audio-bitrate", "stream-audio-bitrate", "Настройте битрейт аудио", "Set the audio bitrate", "Измените битрейт аудио, например на 128 кбит/с.", "Change the audio bitrate, for example to 128 kbit/s.", "Это настройка звука трансляции, а не голосового чата.", "This affects stream audio, not voice chat."),
+                entry("stream-start", "stream-start", "Начните трансляцию", "Start sharing", "Нажмите «Начать трансляцию».", "Select “Start sharing”.", "Если потребуется, Android запросит разрешение на запись звука перед разрешением захвата экрана.", "If necessary, Android requests audio recording permission before screen capture consent."),
+                entry("capture", "capture", "Подтвердите захват", "Confirm screen capture", "В учебном диалоге выберите, что показать, и нажмите «Начать».", "Choose what to share in the practice dialog and select “Start now”.", "Системное окно зависит от версии Android. Руководство не захватывает экран или звук.", "The real system prompt varies by Android version. This guide does not capture your screen or audio."),
+                entry("watch-self", "watch-self", "Проверьте свою трансляцию", "Preview your stream", "Нажмите значок трансляции рядом со своим именем.", "Select the stream icon next to your own name.", "В строке участника без зрителей нет красного числа. В окне просмотра счётчик отображается даже при нуле.", "A participant with zero viewers has no red count badge. The player shows the count even at zero."),
+                entry("close-self", "watch-close", "Вернитесь в канал", "Return to the channel", "Нажмите ×. Ваша трансляция продолжится.", "Select ×. Your broadcast continues.", "", ""),
+                entry("stop-screen", "share-screen", "Остановите трансляцию", "Stop sharing", "Нажмите красный значок остановки демонстрации в нижней панели.", "Select the red stop-sharing icon in the bottom bar.", "Значок рядом с вашим именем исчезнет, голосовой чат продолжит работу.", "The stream icon disappears from your row, while voice chat continues.")
+            ], 'Вы научились смотреть трансляции, настраивать качество видео и звука, запускать и останавливать демонстрацию экрана.', 'You practiced watching streams, configuring video and audio quality, and starting and stopping screen sharing.')];
 
             const node = id => document.getElementById(id);
             const app = node('app-view');
@@ -2018,7 +2212,7 @@
             const current = () => lessons[lessonIndex];
             const step = () => current().steps[stepIndex];
             const highlight = () => app.querySelector(`[data-target="${step()?.target ?? ''}"]`);
-            const trainStreams = () => current().id === 'streams';
+            const sampleRemoteStream = () => current().id === 'streams';
             const sampleProfile = () => ({
                 name: '',
                 host: 'voice.example.org',
@@ -2062,9 +2256,10 @@
                     chat: null,
                     messages: {},
                     chatDraft: '',
-                    watching: false,
+                    watching: null,
                     controls: true,
-                    sharing: false
+                    sharing: false,
+                    streamSettings: {maxLongEdge: 1280, framesPerSecond: 20, videoBitrate: 1500, captureAudio: false, audioBitrate: 96}
                 };
                 stepIndex = 0;
                 hint = false;
@@ -2111,8 +2306,6 @@
                 const title = active ? active.title[language] : str('done');
                 node('step-title').textContent = title;
                 node('stage-current').textContent = title;
-                node('stage-badge').textContent = str(trainStreams() ? 'approx' : 'demo');
-                document.querySelector('.stage').dataset.preview = trainStreams();
                 document.querySelector('.workspace').classList.toggle('is-complete', !active);
                 node('step-description').textContent = active ? active.body[language] : current().finish[language];
                 const note = active?.note[language];
@@ -2219,10 +2412,18 @@
                     Echo: '🇷🇺',
                     Pixel: '◆ 🇫🇮'
                 }[name];
-                const stream = trainStreams() && name === 'Nova' && state.currentChannel === 'lounge' ? appIcon('watch', 'watch', 'screen') : '';
+                const stream = (self && state.sharing) || (sampleRemoteStream() && name === 'Nova') ? streamButton(name) : '';
                 return `<div class="member"><button class="row-action ${nested ? 'nested' : ''}" type="button" data-action="member" data-member="${name}" data-target="member-${name.toLowerCase()}">
     <span class="avatar ${self ? 'own-avatar' : name === 'Nova' ? 'blue' : 'gold'} ${self && state.ptt ? 'speaking' : ''}">${esc(display[0]?.toUpperCase() || 'M')}</span><span class="member-name">${esc(display)}${awayText}</span>
-    ${self && state.mic ? icon('micOff') : ''}<span class="flag" aria-hidden="true">${badge}</span></button>${stream}</div>`;
+    ${self && state.mic ? icon('micOff') : ''}</button>${stream}<span class="flag" aria-hidden="true">${badge}</span></div>`;
+            }
+            function streamViewers(publisher) {
+                return publisher === 'Nova' ? (state.watching === 'Nova' ? 3 : 2) : 0;
+            }
+            function streamButton(publisher) {
+                const viewers = streamViewers(publisher);
+                const label = str('watch') + ' · ' + (publisher === 'Mika' ? state.nickname : publisher) + ' · ' + str('viewerCount') + ': ' + viewers;
+                return `<button type="button" class="app-btn stream-member ${viewers > 0 ? 'has-viewers' : ''}" data-action="watch" data-publisher="${publisher}" data-target="${publisher === 'Mika' ? 'watch-self' : 'watch'}" aria-label="${esc(label)}" title="${esc(label)}">${icon('screen')}${viewers > 0 ? `<span class="stream-badge" aria-hidden="true">${viewers > 99 ? '99+' : viewers}</span>` : ''}</button>`;
             }
             function audioStatus() {
                 if (state.mic)
@@ -2235,8 +2436,8 @@
                 const mode = state.audioMode === 'ptt' ? button('ptt', state.ptt ? 'ON AIR' : 'PTT', 'ptt', '', `aria-pressed="${state.ptt}" ${state.mic ? 'disabled' : ''}`) : `<span class="meter" aria-hidden="true">${[5, 9, 14, 5, 12, 7, 16, 10, 7].map(height => `<b style="height:${state.mic ? 3 : height}px"></b>`).join('')}</span>`;
                 return `<div class="dock-wrap"><div class="dock"><span class="avatar own-avatar ${state.ptt ? 'speaking' : ''}">${esc(state.nickname[0]?.toUpperCase() || 'M')}</span>
     <div class="dock-copy"><strong>${esc(state.nickname)}</strong><small data-audio-status>${esc(audioStatus())}</small></div>
+    ${appIcon('share-screen', state.sharing ? 'stopScreen' : 'shareScreen', state.sharing ? 'screenOff' : 'screen', state.sharing ? 'active-stream' : '')}
     ${appIcon('mic', state.mic ? 'unmute' : 'mute', state.mic ? 'micOff' : 'mic', state.mic ? 'muted' : '')}${mode}
-    ${trainStreams() ? appIcon('share-screen', state.sharing ? 'stopScreen' : 'shareScreen', 'screen', state.sharing ? 'active-stream' : '') : ''}
     ${appIcon('settings', 'audioSettings', 'gear', '', 'audio-settings')}</div></div>`;
             }
             function sendForm() {
@@ -2256,10 +2457,28 @@
     <button class="app-btn" type="submit" aria-label="${esc(str('send'))}" title="${esc(str('send'))}" ${!canSend || !state.chatDraft.trim() ? 'disabled' : ''}>${icon('send')}</button></form></section>`;
             }
             function viewer() {
-                return `<section class="viewer" aria-label="${esc(str('watch'))}">
-    <button type="button" class="viewer-toggle" data-action="viewer-toggle" data-target="viewer-toggle" aria-label="${esc(str('tapStream'))}">
-    <span class="sample-video"><i class="sample-sidebar"></i><span class="sample-content">Nova · Desktop<small>${esc(str('sampleFrame'))}</small></span></span></button>
-    ${state.controls ? `<div class="viewer-head"><strong>Nova · Desktop</strong>${appIcon('watch-close', 'watchClose', 'close')}</div>${audioDock()}` : ''}</section>`;
+                const publisher = state.watching;
+                const name = publisher === 'Mika' ? state.nickname : publisher;
+                const viewers = streamViewers(publisher);
+                const hidden = state.controls ? '' : 'inert aria-hidden="true"';
+                return `<section class="viewer" data-controls="${state.controls}" aria-label="${esc(str('watch'))}">
+    <button type="button" class="viewer-toggle" data-action="viewer-toggle" data-target="viewer-toggle" aria-expanded="${state.controls}" aria-label="${esc(str('tapStream'))}">
+    <span class="sample-video"><i class="sample-sidebar"></i><span class="sample-content">${esc(name)} · Desktop<small>${esc(str('sampleFrame'))}</small></span></span></button>
+    <div class="viewer-head" ${hidden}><strong>${esc(name)}</strong>${appIcon('watch-close', 'watchClose', 'close')}</div>
+    <div class="viewer-bottom"><span class="live-viewers" aria-label="${esc(str('viewerCount'))}: ${viewers}"><i class="live-dot" aria-hidden="true"></i><span aria-hidden="true">${viewers}</span></span>
+    <div class="viewer-dock-slot" ${hidden}>${audioDock()}</div></div></section>`;
+            }
+            function syncViewerControls() {
+                const view = app.querySelector('.viewer');
+                if (!view) return;
+                view.dataset.controls = state.controls;
+                view.querySelector('.viewer-toggle').setAttribute('aria-expanded', String(state.controls));
+                view.querySelectorAll('.viewer-head, .viewer-dock-slot').forEach(element => {
+                    element.inert = !state.controls;
+                    if (state.controls) element.removeAttribute('aria-hidden');
+                    else element.setAttribute('aria-hidden', 'true');
+                });
+                updateHighlight();
             }
             function modalShell(title, body, actions='', css='compact', closeIcon=false) {
                 return `<div class="modals" data-backdrop><section class="app-modal ${css}" aria-label="${esc(title)}" role="dialog">
@@ -2334,6 +2553,20 @@
                 const stats = state.modal === 'connectionInfo' ? '<p class="server-sub">Ping · 27 ms</p><p class="server-sub">Packet loss · 0%</p>' : `<p class="server-sub">${esc(str('unavailable'))}</p>`;
                 return modalShell(str(state.modal), stats, button('member-back', str('back'), 'pill text'), 'compact', true);
             }
+            function streamOption(label, name, property, options, format) {
+                return `<label class="field stream-option"><span>${esc(str(label))}</span><select name="${name}" data-target="${name}">${options.map(n => `<option value="${n}" ${n === state.draft[property] ? 'selected' : ''}>${esc(format(n))}</option>`).join('')}</select></label>`;
+            }
+            function streamSetupModal() {
+                const rate = n => languageWord(n + ' кбит/с', n + ' kbit/s');
+                return modalShell(str('streamSetup'), `
+    ${streamOption('streamResolution', 'stream-resolution', 'maxLongEdge', [854, 1280, 1920, 2560], n => languageWord(n + ' пикс. (длинная сторона)', n + ' px (long edge)'))}
+    ${streamOption('streamFps', 'stream-fps', 'framesPerSecond', [15, 20, 30, 60], n => n + ' FPS')}
+    ${streamOption('streamVideoRate', 'stream-video-bitrate', 'videoBitrate', [500, 1000, 1500, 2500, 4000, 6000, 8000], rate)}
+    <hr class="stream-divider">
+    <label class="switch-row stream-audio-switch"><span>${esc(str('streamSystemAudio'))}<small class="server-sub">${esc(str('streamAudioHint'))}</small></span><input type="checkbox" name="stream-audio-toggle" data-target="stream-audio-toggle" ${state.draft.captureAudio ? 'checked' : ''}></label>
+    <div data-stream-audio ${state.draft.captureAudio ? '' : 'hidden'}>${streamOption('streamAudioRate', 'stream-audio-bitrate', 'audioBitrate', [32, 64, 96, 128, 192], rate)}</div>
+    <p class="server-sub">${esc(str('streamQualityHint'))}</p>`, shellButtons('stream-start', 'streamStart'), 'tall stream-setup');
+            }
             function renderModal() {
                 if (state.modal === 'server')
                     return serverEditor();
@@ -2347,8 +2580,10 @@
                     return modalShell(languageWord('Удалить сервер?', 'Delete server?'), `<p class="server-sub">${esc(profileName())}</p>`, shellButtons('delete-confirm', 'delete'));
                 if (state.modal === 'share-server')
                     return modalShell(str('systemShare'), `<label class="field"><span>${esc(str('invite'))}</span><textarea readonly rows="4">${esc(inviteUrl(state.profile))}</textarea></label>`, button('close-modal', str('close'), 'pill text'));
+                if (state.modal === 'stream-setup')
+                    return streamSetupModal();
                 if (state.modal === 'capture')
-                    return modalShell(str('capture'), `<p class="server-sub">${esc(str('captureInfo'))}</p>`, shellButtons('capture', 'start'));
+                    return modalShell(str('capture'), `<p class="server-sub">${esc(str('captureInfo'))}</p><label class="field"><span>${esc(str('captureScope'))}</span><select name="capture-scope"><option value="full" ${state.draft.scope === 'full' ? 'selected' : ''}>${esc(str('captureFull'))}</option><option value="single" ${state.draft.scope === 'single' ? 'selected' : ''}>${esc(str('captureSingle'))}</option></select></label>`, shellButtons('capture', 'start'));
                 if (state.modal === 'channel-password')
                     return modalShell(languageWord('Пароль канала', 'Channel password'), field('password', 'channel-password', '', {
                         type: 'password',
@@ -2362,7 +2597,7 @@
                 const homeOrServer = appBar() + (state.connected ? serverScreen() : home());
                 const content = state.watching ? viewer() : state.chat ? sendForm() : homeOrServer;
                 app.innerHTML = `<div class="app-underlay" ${state.modal ? 'inert' : ''}>${content}</div>${renderModal()}`;
-                node('device').classList.toggle('statusless', state.watching && !state.controls);
+                node('device').classList.toggle('statusless', Boolean(state.watching));
                 node('device').dataset.connected = state.connected;
                 const scroll = app.querySelector('.screen-scroll');
                 if (scroll)
@@ -2498,6 +2733,10 @@
                             channel: key
                         });
                     else {
+                        if (key !== state.currentChannel) {
+                            state.sharing = false;
+                            state.watching = null;
+                        }
                         state.selected = state.currentChannel = key;
                         if (key === 'gaming')
                             advance('join');
@@ -2614,6 +2853,8 @@
                 case 'disconnect':
                     state.connected = false;
                     state.mic = false;
+                    state.sharing = false;
+                    state.watching = null;
                     closeModal();
                     break;
                 case 'share-server':
@@ -2653,6 +2894,10 @@
                     if (state.draft.channelPassword !== 'demo') {
                         error(languageWord('Учебный пароль: demo', 'Practice password: demo'));
                         return;
+                    }
+                    if (state.draft.channel !== state.currentChannel) {
+                        state.sharing = false;
+                        state.watching = null;
                     }
                     state.selected = state.currentChannel = state.draft.channel;
                     closeModal();
@@ -2713,25 +2958,38 @@
                     event = state.mic ? 'mute' : 'unmute';
                     break;
                 case 'watch':
-                    state.watching = true;
+                    if (element.dataset.publisher === 'Nova' && state.currentChannel !== 'lounge') {
+                        feedback(str('streamSameChannel'));
+                        return;
+                    }
+                    state.watching = element.dataset.publisher;
                     state.controls = true;
+                    event = state.watching === 'Mika' ? 'watch-self' : 'watch';
                     break;
                 case 'viewer-toggle':
                     state.controls = !state.controls;
-                    event = state.controls ? 'show' : 'hide';
-                    break;
+                    advance(state.controls ? 'show' : 'hide');
+                    syncViewerControls();
+                    return;
                 case 'watch-close':
-                    state.watching = false;
-                    event = 'close-viewer';
+                    event = state.watching === 'Mika' ? 'close-self' : 'close-viewer';
+                    state.watching = null;
                     break;
                 case 'share-screen':
                     if (state.sharing) {
                         state.sharing = false;
+                        if (state.watching === 'Mika') state.watching = null;
                         event = 'stop-screen';
                     } else
-                        openModal('capture');
+                        openModal('stream-setup', {...state.streamSettings, captureAudio: false});
+                    break;
+                case 'stream-start':
+                    if (state.modal !== 'stream-setup') return;
+                    state.streamSettings = {...state.draft};
+                    openModal('capture', {scope: 'full'});
                     break;
                 case 'capture':
+                    if (state.modal !== 'capture') return;
                     state.sharing = true;
                     closeModal();
                     break;
@@ -2788,6 +3046,24 @@
                     state.draft.away = checked;
                     if (checked)
                         advance('away-on');
+                    break;
+                case 'stream-resolution':
+                case 'stream-fps':
+                case 'stream-video-bitrate':
+                case 'stream-audio-bitrate': {
+                    const property = {'stream-resolution': 'maxLongEdge', 'stream-fps': 'framesPerSecond', 'stream-video-bitrate': 'videoBitrate', 'stream-audio-bitrate': 'audioBitrate'}[name];
+                    state.draft[property] = Number(value);
+                    state.streamSettings[property] = Number(value);
+                    advance(name);
+                    break;
+                }
+                case 'stream-audio-toggle':
+                    state.draft.captureAudio = checked;
+                    app.querySelector('[data-stream-audio]').hidden = !checked;
+                    if (checked) advance(name);
+                    break;
+                case 'capture-scope':
+                    state.draft.scope = value;
                     break;
                 case 'channel-password':
                     state.draft.channelPassword = value;
