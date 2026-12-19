@@ -9,11 +9,19 @@ on:
 permissions:
   contents: read
 
+# Stop obsolete runs on the same branch or PR to reduce redundant downloads.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     # Keep the runner image stable instead of following ubuntu-latest migrations.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      # Use Google's publicly hosted Maven Central mirror only in CI.
+      TS3X_CI_MAVEN_MIRROR: 'true'
     steps:
       - uses: actions/checkout@v5
 
@@ -52,6 +60,9 @@ jobs:
           java-version: '17'
 
       - uses: gradle/actions/setup-gradle@v5
+        with:
+          # Long-lived dev builds must be able to populate their own cache.
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' }}
 
       - name: Test, lint and build Beta and unsigned release
         id: build
