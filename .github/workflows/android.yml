@@ -53,10 +53,10 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v5
 
-      - name: Test, lint and build unsigned release
+      - name: Test, lint and build Beta and unsigned release
         id: build
         # Also works when a Windows upload did not preserve gradlew's executable bit.
-        run: bash ./gradlew --no-daemon :protocol:test :ts3j:test :app:lintDebug :app:assembleRelease
+        run: bash ./gradlew --no-daemon :protocol:test :ts3j:test :app:lintDebug :app:assembleDebug :app:assembleRelease
 
       - name: Save reports
         if: ${{ always() && steps.build.outcome != 'skipped' }}
@@ -72,6 +72,13 @@ jobs:
       - name: Save unsigned release APK
         uses: actions/upload-artifact@v6
         with:
-          name: TS3X-Client-0.10.2-542-unsigned
+          name: TS3X-Client-0.11.0-550-unsigned
           path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Save signed Beta APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: TS3X-Client-0.11.0-550-beta
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

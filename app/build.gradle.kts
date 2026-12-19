@@ -14,8 +14,16 @@ android {
         applicationId = "com.morsen.ts3xclient"
         minSdk = 26
         targetSdk = 35
-        versionCode = 542
-        versionName = "0.10.2"
+        versionCode = 550
+        versionName = "0.11.0"
+    }
+
+    buildTypes {
+        getByName("debug") {
+            // Keep development builds installed alongside the production app.
+            applicationIdSuffix = ".beta"
+            versionNameSuffix = "-beta"
+        }
     }
 
     buildFeatures {
@@ -49,6 +57,7 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.plasmoverse:concentus:1.0.0")
+    implementation("io.github.webrtc-sdk:android:150.7871.01")
 
     // Pinned upstream source plus the receive-counter/retransmission fix.
     // Use the same transport in the APK and protocol integration tests.

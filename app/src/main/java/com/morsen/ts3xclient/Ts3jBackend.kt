@@ -70,7 +70,8 @@ data class BackendClient(
     val channelGroupId: Long = 0L,
     val databaseId: Long = 0L,
     val isAway: Boolean = false,
-    val awayMessage: String = ""
+    val awayMessage: String = "",
+    val isStreaming: Boolean = false
 )
 
 data class BackendClientEvent(
@@ -124,6 +125,19 @@ class Ts3jBackend(
     private val metadataOnly: Boolean = false
 ) {
     private val appContext = context.applicationContext
+    private val screenSharingDelegate = lazy { ScreenShareController(appContext, this) }
+    internal val screenSharing: ScreenShareController get() = screenSharingDelegate.value
+
+    internal fun screenShareSocket(): Any? = socketRef.get().takeIf { connected }
+    internal fun screenShareClient(id: Int): BackendClient? = clientCache[id]
+    internal fun screenShareClients(): List<BackendClient> = clientCache.values.toList()
+    internal fun executeStreamCommand(socket: Any,
+        command: com.morsen.ts3xclient.protocol.TeamSpeakStreams.Command): Map<String, String> {
+        check(screenShareSocket() === socket) { "TeamSpeak session has changed" }
+        val reply = executeParameterizedCommand(socket, command.name, command.parameters, emptySet())
+        check(screenShareSocket() === socket) { "TeamSpeak session has changed" }
+        return reply.mapValues { (_, value) -> unwrapCommandScalar(value).toString() }
+    }
     private val diagnosticReady = ConnectionDiagnostics.initialize(appContext)
     private val sessionTasks = TeamSpeakSessionTasks()
     private data class RawEventAccessors(val map: java.lang.reflect.Method?, val getters: List<java.lang.reflect.Method>)
@@ -675,6 +689,7 @@ class Ts3jBackend(
     @Synchronized
     fun disconnect(): Result<Unit> {
         sessionTasks.stop()
+        if (screenSharingDelegate.isInitialized()) screenSharing.connectionEnded()
         ConnectionDiagnostics.event("session.disconnect.request", "connected=$connected transport=${socketTransportState()}")
         connected = false
         fileTransfersRef.getAndSet(null)?.close()
@@ -1581,6 +1596,7 @@ class Ts3jBackend(
                 }
 
                 currentChannelId = channelId
+                if (screenSharingDelegate.isInitialized()) screenSharing.participantsChanged()
 
                 if (ownClientId >= 0) {
                     clientCache.computeIfPresent(
@@ -2624,7 +2640,9 @@ class Ts3jBackend(
 
         val parameterClass =
             Class.forName(
-                "com.github.manevolent.ts3j.command.parameter.CommandSingleParameter"
+                if (commandName in setOf("setupstream", "respondjoinstreamrequest", "streamsignaling"))
+                    "com.github.manevolent.ts3j.command.parameter.CommandExactParameter"
+                else "com.github.manevolent.ts3j.command.parameter.CommandSingleParameter"
             )
 
         val constructor =
@@ -3470,7 +3488,7 @@ class Ts3jBackend(
                 else -> {
                     if (socketRef.get() === socket && !args.isNullOrEmpty() && args[0] != null) {
                         runCatching {
-                            handleEvent(method.name, args[0])
+                            handleEvent(method.name, args[0], socket)
                         }.onFailure {
                             recordEvent(
                                 "${method.name}: handler warning: ${rootMessage(it)}"
@@ -3485,7 +3503,7 @@ class Ts3jBackend(
         addListener.invoke(socket, listener)
     }
 
-    private fun handleEvent(callbackName: String, event: Any) {
+    private fun handleEvent(callbackName: String, event: Any, originSocket: Any) {
         val raw = readRawMap(event)
         val eventTypes =
             "${callbackName.lowercase()} ${event.javaClass.simpleName.lowercase()}"
@@ -3499,6 +3517,14 @@ class Ts3jBackend(
                 ?.trim()
                 ?.lowercase()
         val combined = "$eventTypes ${protocolCommand.orEmpty()}"
+        if (protocolCommand != null && (protocolCommand.startsWith("notifystream") ||
+                protocolCommand == "notifyjoinstreamrequest" || protocolCommand == "notifyrespondjoinstreamrequest")) {
+            if (screenSharingDelegate.isInitialized()) {
+                screenSharing.onNotification(originSocket, protocolCommand,
+                    raw.mapValues { (_, value) -> unwrapCommandScalar(value).toString() })
+            }
+            return
+        }
         if (protocolCommand == "notifyclientuidfromclid" || protocolCommand == "notifyclientdbidfromuid") {
             clientLookupRef.get()?.onNotification(protocolCommand, raw)
             return
@@ -3604,6 +3630,7 @@ class Ts3jBackend(
             callbackName.equals("onDisconnected", ignoreCase = true) -> {
                 sessionTasks.stop()
                 connected = false
+                if (screenSharingDelegate.isInitialized()) screenSharing.connectionEnded()
                 fileTransfersRef.getAndSet(null)?.close()
                 clientLookupRef.getAndSet(null)?.close()
                 currentChannelId = null
@@ -3611,7 +3638,13 @@ class Ts3jBackend(
                 disconnectNotice.countDown()
             }
 
-            "client" in combined -> processClientEvent(combined, raw)
+            "client" in combined -> {
+                processClientEvent(combined, raw)
+                if (screenSharingDelegate.isInitialized() && ("clientmov" in combined ||
+                        "clientleft" in combined || raw.containsKey("client_is_streaming"))) {
+                    screenSharing.participantsChanged()
+                }
+            }
             "channel" in combined -> processChannelEvent(combined, raw)
         }
     }
@@ -5429,6 +5462,7 @@ class Ts3jBackend(
             "transportIdleMs=${socketRef.get()?.let { invokeNoArgNumber(it, "getLastResponseAgeMillis") }}")
         ConnectionDiagnostics.network(appContext, "disconnect")
         connected = false
+        if (screenSharingDelegate.isInitialized()) screenSharing.connectionEnded()
         fileTransfersRef.getAndSet(null)?.close()
         clientLookupRef.getAndSet(null)?.close()
         status = reason
@@ -6216,7 +6250,9 @@ class Ts3jBackend(
             channelGroupId = channelGroupId,
             databaseId = databaseId,
             isAway = isAway,
-            awayMessage = awayMessage
+            awayMessage = awayMessage,
+            isStreaming = booleanProperty(p, "client_is_streaming", "getclientisstreaming")
+                ?: previous?.isStreaming ?: false
         )
 
         clientCache[id] = updatedClient

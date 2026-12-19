@@ -822,6 +822,11 @@ private data class OpenChatConversation(
 fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val backend = remember { VoiceSession.backend(context) }
+    val screenSharing = remember(backend) { backend.screenSharing }
+    val screenState by screenSharing.state.collectAsState()
+    val streamsByPublisher = remember(screenState.streams) {
+        screenState.streams.filter { it.mode == 1 }.groupBy { it.publisher }.mapValues { it.value.first() }
+    }
     val profileStore = remember { ServerProfileStore(context) }
     val scope = rememberCoroutineScope()
     var openChatConversation by remember { mutableStateOf<OpenChatConversation?>(null) }
@@ -2043,6 +2048,7 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
     }
 
 
+    val channelListState = key(connected, currentProfileId) { rememberLazyListState() }
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = GreenAccent,
@@ -2056,7 +2062,19 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
             secondary = Color(0xFF84D6AC)
         )
     ) {
-        Scaffold(
+        val screenShareAction = rememberScreenShareAction(screenSharing, screenState)
+        if (screenState.watching != null) {
+            ScreenShareViewer(screenSharing, screenState) {
+                LiveAudioDock(
+                    backend = backend, mode = audioInputMode, pttPressed = pttPressed,
+                    threshold = audioThreshold, nickname = nickname, ownAvatarPath = backend.savedAvatarPath(),
+                    screenShareActive = screenState.publishing || screenState.starting,
+                    screenShareSupported = screenState.supported, onScreenShare = screenShareAction,
+                    onOpenSettings = { settingsGeneration++; showSettings = true },
+                    onToggleMute = ::toggleMicrophoneMute, onPttPress = ::beginPtt, onPttRelease = ::endPtt
+                )
+            }
+        } else Scaffold(
             containerColor = DarkGreen,
             topBar = {
                 TopAppBar(
@@ -2072,7 +2090,7 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                                 painter = painterResource(
                                     id = R.drawable.ts3x_app_icon
                                 ),
-                                contentDescription = "TS3X Client",
+                                contentDescription = stringResource(R.string.app_name),
                                 modifier = Modifier
                                     .size(34.dp)
                                     .clip(RoundedCornerShape(8.dp)),
@@ -2080,7 +2098,7 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                             )
                             Spacer(Modifier.width(9.dp))
                             Text(
-                                "TS3X Client",
+                                stringResource(R.string.app_name),
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -2112,6 +2130,9 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                         threshold = audioThreshold,
                         nickname = nickname,
                         ownAvatarPath = backend.savedAvatarPath(),
+                        screenShareActive = screenState.publishing || screenState.starting,
+                        screenShareSupported = screenState.supported,
+                        onScreenShare = screenShareAction,
                         onOpenSettings = {
                             settingsGeneration++
                             showSettings = true
@@ -2524,7 +2545,6 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                         flattenChannels(channels, collapsedChannelIds)
                     }
                     val membersByChannel = remember(clients) { clients.groupBy { it.channelId } }
-                    val channelListState = rememberLazyListState()
                     LaunchedEffect(channelListState) {
                         snapshotFlow {
                             channelListState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
@@ -2672,6 +2692,7 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                             }
                             // Every occupant is an independently recycled item, including spacers.
                             items(members, key = { "client:${it.id}" }, contentType = { "client" }) { client ->
+                                val stream = streamsByPublisher[client.id]
                                 ChannelMemberRow(
                                     client = client,
                                     depth = depth,
@@ -2685,7 +2706,9 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                                     onOpenChat = { openPrivateChat(client) },
                                     unreadCount = chatRevision.let {
                                         backend.unreadChatMessages(backend.privateChatKey(client))
-                                    }
+                                    },
+                                    streamViewers = stream?.viewers ?: -1,
+                                    onWatchStream = stream?.let { active -> { screenSharing.watch(active) } }
                                 )
                             }
                         }
@@ -2693,6 +2716,8 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                 }
             }
         }
+
+        ScreenShareError(screenSharing, screenState)
 
         openChatConversation?.let { chat ->
             Ts3ConversationDialog(
@@ -4928,6 +4953,9 @@ private fun LiveAudioDock(
     threshold: Float,
     nickname: String,
     ownAvatarPath: String?,
+    screenShareActive: Boolean,
+    screenShareSupported: Boolean,
+    onScreenShare: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleMute: () -> Unit,
     onPttPress: () -> Unit,
@@ -4945,7 +4973,8 @@ private fun LiveAudioDock(
         }
     }
     AudioDock(mode, stats, pttPressed, stats.inputMuted, levels, threshold, nickname,
-        ownAvatarPath, onOpenSettings, onToggleMute, onPttPress, onPttRelease)
+        ownAvatarPath, screenShareActive, screenShareSupported, onScreenShare,
+        onOpenSettings, onToggleMute, onPttPress, onPttRelease)
 }
 
 @Composable
@@ -4958,6 +4987,9 @@ private fun AudioDock(
     threshold: Float,
     nickname: String,
     ownAvatarPath: String?,
+    screenShareActive: Boolean,
+    screenShareSupported: Boolean,
+    onScreenShare: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleMute: () -> Unit,
     onPttPress: () -> Unit,
@@ -5020,6 +5052,7 @@ private fun AudioDock(
                     maxLines = 1
                 )
             }
+            ScreenShareDockButton(screenShareActive, screenShareSupported, onScreenShare)
             IconButton(onClick = onToggleMute, modifier = Modifier.size(36.dp)) {
                 Icon(
                     imageVector = if (micMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
@@ -6656,14 +6689,16 @@ private fun ChannelMemberRow(
     backend: Ts3jBackend,
     activeVoiceState: State<Set<Int>>,
     onOpenChat: () -> Unit,
-    unreadCount: Int
+    unreadCount: Int,
+    streamViewers: Int,
+    onWatchStream: (() -> Unit)?
 ) {
     val transmitting by remember(client.id, activeVoiceState) {
         derivedStateOf { client.id in activeVoiceState.value }
     }
     Box(Modifier.padding(start = (12 + depth * 18).dp, end = 12.dp)) {
         TeamSpeakClientRow(client, serverHost, serverPort, avatarCacheRevision, groupIconIds,
-            roleIconRevision, backend, transmitting, onOpenChat, unreadCount)
+            roleIconRevision, backend, transmitting, onOpenChat, unreadCount, streamViewers, onWatchStream)
     }
 }
 
@@ -6678,7 +6713,9 @@ private fun TeamSpeakClientRow(
     backend: Ts3jBackend,
     isTransmitting: Boolean,
     onOpenChat: () -> Unit,
-    unreadCount: Int
+    unreadCount: Int,
+    streamViewers: Int,
+    onWatchStream: (() -> Unit)?
 ) {
     val context = LocalContext.current
     var menuExpanded by remember(client.id, serverHost, serverPort) { mutableStateOf(false) }
@@ -6835,6 +6872,7 @@ private fun TeamSpeakClientRow(
                 modifier = Modifier.size(15.dp), tint = TextSecondary)
             Spacer(Modifier.width(6.dp))
         }
+        if (onWatchStream != null) StreamMemberButton(streamViewers, onWatchStream)
         val roleIcons = client.serverGroupIds.mapNotNull { groupIconIds[it] }
             .filter { it != 0L }.distinct().take(3)
         val flag = countryFlagEmoji(client.countryCode)

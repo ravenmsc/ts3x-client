@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="screen_share_same_channel">Join the publisher’s channel to watch this stream.</string>
+    <string name="screen_share">Share screen</string>
+    <string name="screen_share_stop">Stop sharing</string>
+    <string name="screen_share_watch">Watch stream</string>
+    <string name="screen_sharing_active">Screen sharing is active</string>
+    <string name="screen_sharing_notification">Your screen is visible to viewers in your channel. Tap Stop sharing to end the broadcast.</string>
+    <string name="screen_share_unsupported">This server does not support TS6 P2P streaming (STREAM_P2P).</string>
+    <string name="screen_share_connecting">Connecting to stream…</string>
+    <string name="screen_share_close">Close stream</string>
+    <string name="screen_share_error">Screen sharing</string>
+    <string name="screen_share_viewers">Viewers: %1$d</string>
+    <string name="screen_share_viewers_unknown">Viewer count unavailable</string>
+    <string name="screen_share_setup">Stream settings</string>
+    <string name="screen_share_start">Start sharing</string>
+    <string name="screen_share_resolution">Maximum resolution</string>
+    <string name="screen_share_long_edge">%1$d px (long edge)</string>
+    <string name="screen_share_frame_rate">Frame rate</string>
+    <string name="screen_share_fps">%1$d FPS</string>
+    <string name="screen_share_video_bitrate">Video bitrate</string>
+    <string name="screen_share_audio_bitrate">Audio bitrate</string>
+    <string name="screen_share_kbps">%1$d kbit/s</string>
+    <string name="screen_share_system_audio">Share system audio</string>
+    <string name="screen_share_audio_hint">Includes permitted media and game audio from other apps, even with single-app video sharing. Voice chat and the microphone remain separate.</string>
+    <string name="screen_share_audio_unavailable">System audio capture requires Android 10 or later.</string>
+    <string name="screen_share_audio_permission">Allow audio recording to share system sound, or start a video-only stream.</string>
+    <string name="screen_share_quality_hint">Bitrates and frame rate are maximums per viewer. Actual quality depends on the device and connection.</string>
+</resources>

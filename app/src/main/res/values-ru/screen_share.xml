@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="screen_share_same_channel">Для просмотра трансляции перейдите в канал её автора.</string>
+    <string name="screen_share">Демонстрация экрана</string>
+    <string name="screen_share_stop">Остановить трансляцию</string>
+    <string name="screen_share_watch">Смотреть трансляцию</string>
+    <string name="screen_sharing_active">Идёт демонстрация экрана</string>
+    <string name="screen_sharing_notification">Ваш экран виден зрителям в вашем канале. Нажмите «Остановить трансляцию», чтобы завершить показ.</string>
+    <string name="screen_share_unsupported">Этот сервер не поддерживает P2P-трансляции TS6 (STREAM_P2P).</string>
+    <string name="screen_share_connecting">Подключение к трансляции…</string>
+    <string name="screen_share_close">Закрыть трансляцию</string>
+    <string name="screen_share_error">Демонстрация экрана</string>
+    <string name="screen_share_viewers">Зрителей: %1$d</string>
+    <string name="screen_share_viewers_unknown">Количество зрителей неизвестно</string>
+    <string name="screen_share_setup">Настройки трансляции</string>
+    <string name="screen_share_start">Начать трансляцию</string>
+    <string name="screen_share_resolution">Максимальное разрешение</string>
+    <string name="screen_share_long_edge">%1$d пикс. (длинная сторона)</string>
+    <string name="screen_share_frame_rate">Частота кадров</string>
+    <string name="screen_share_fps">%1$d FPS</string>
+    <string name="screen_share_video_bitrate">Битрейт видео</string>
+    <string name="screen_share_audio_bitrate">Битрейт аудио</string>
+    <string name="screen_share_kbps">%1$d кбит/с</string>
+    <string name="screen_share_system_audio">Транслировать звук системы</string>
+    <string name="screen_share_audio_hint">Звук медиа и игр из других приложений, разрешающих захват, даже при показе одного приложения. Микрофон и голосовой чат работают отдельно.</string>
+    <string name="screen_share_audio_unavailable">Захват звука системы доступен с Android 10.</string>
+    <string name="screen_share_audio_permission">Разрешите запись звука для трансляции системного аудио или начните трансляцию без звука.</string>
+    <string name="screen_share_quality_hint">Битрейты и частота кадров — предельные значения для каждого зрителя. Качество зависит от устройства и соединения.</string>
+</resources>
