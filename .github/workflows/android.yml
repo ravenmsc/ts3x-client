@@ -81,7 +81,7 @@ jobs:
 
       - name: Save reports
         if: ${{ always() && steps.build.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: check-reports
           if-no-files-found: ignore
@@ -108,14 +108,14 @@ jobs:
           fi
 
       - name: Save unsigned release APK
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: TS3X-Client-${{ steps.package.outputs.version }}-${{ steps.package.outputs.version_code }}-unsigned
           path: ci-apks/*-unsigned.apk
           if-no-files-found: error
 
       - name: Save signed Beta APK
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: TS3X-Client-${{ steps.package.outputs.version }}-${{ steps.package.outputs.version_code }}-beta
           path: ci-apks/*-beta.apk
