@@ -28,7 +28,7 @@ jobs:
       # Use Google's publicly hosted Maven Central mirror only in CI.
       TS3X_CI_MAVEN_MIRROR: 'true'
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
