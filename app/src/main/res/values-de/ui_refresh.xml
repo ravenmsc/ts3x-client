@@ -1,0 +1,44 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="update_available">Update verfügbar</string>
+    <string name="update_version">Version %1$s steht zum Download bereit.</string>
+    <string name="update_later">Später</string>
+    <string name="update_open">Zur Veröffentlichung</string>
+    <string name="invite_qr_title">Servereinladung</string>
+    <string name="invite_qr_failed">QR-Code konnte nicht erstellt werden. Der Link kann weiterhin geteilt werden.</string>
+    <string name="invite_include_password">Serverpasswort einfügen</string>
+    <string name="invite_password_warning">Jeder mit dem Link oder QR-Code kann das Passwort lesen.</string>
+    <string name="invite_share_link">Link teilen</string>
+    <string name="invite_qr_invalid">Ungültiger oder zu großer QR-Code.</string>
+    <string name="invite_scan_prompt">QR-Code einer Servereinladung scannen</string>
+    <string name="invite_scan_qr">QR-Code scannen</string>
+    <string name="home_add_server">Server hinzufügen</string>
+    <string name="audio_processing">Mikrofonverarbeitung</string>
+    <string name="audio_noise">Rauschunterdrückung</string>
+    <string name="audio_noise_hint">Hintergrundgeräusche reduzieren.</string>
+    <string name="audio_echo">Echounterdrückung</string>
+    <string name="audio_echo_hint">Vom Mikrofon erfassten Lautsprecherton reduzieren.</string>
+    <string name="audio_gain">Automatische Verstärkung</string>
+    <string name="audio_gain_hint">Mikrofonverstärkung automatisch anpassen.</string>
+    <string name="audio_device_effects_hint">Effekte hängen vom Gerät und Audioausgang ab.</string>
+    <string name="audio_effect_unavailable">Auf diesem Gerät nicht unterstützt.</string>
+    <string name="channel_expand">Kanäle erweitern</string>
+    <string name="channel_collapse">Kanäle reduzieren</string>
+    <string name="chat_unread">Ungelesene Nachrichten: %1$d</string>
+    <string name="chat_bold">Fett</string>
+    <string name="chat_italic">Kursiv</string>
+    <string name="chat_underline">Unterstrichen</string>
+    <string name="chat_strike">Durchgestrichen</string>
+    <string name="chat_format">Textformatierung</string>
+    <string name="home_monitor_on">MON</string>
+    <string name="home_monitor_off">AUS</string>
+    <string name="invite_resolve_failed">Einladung konnte nicht aufgelöst werden. Link oder Gültigkeit prüfen.</string>
+    <string name="invite_import_failed">Einladung konnte nicht importiert werden.</string>
+    <string name="server_name_fallback">Server</string>
+    <string name="update_test_button">Update-Benachrichtigung testen</string>
+    <string name="update_test_hint">Lokale Vorschau ohne Suche oder Veröffentlichung eines Releases anzeigen.</string>
+    <string name="update_test_title">Update verfügbar (Test)</string>
+    <string name="update_test_no_download">Nur ein Test – kein APK zum Download vorhanden.</string>
+    <string name="audio_bluetooth_modes_hint">Bluetooth headset (calls) nutzt das Headset-Mikrofon. Bluetooth audio (stereo) nutzt das Telefonmikrofon oder einen anderen lokalen Eingang. Klassisches Bluetooth kann bei Anrufen mono sein; Stereo mit Headset-Mikrofon erfordert kompatible Hardware.</string>
+    <string name="audio_share_diagnostics">Audiodiagnose teilen</string>
+</resources>

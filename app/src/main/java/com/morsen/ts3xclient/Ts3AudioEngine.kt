@@ -2,10 +2,19 @@ package com.morsen.ts3xclient
 
 import android.Manifest
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import android.media.*
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.AudioEffect
 import android.util.Log
 import androidx.core.content.ContextCompat
 import org.concentus.OpusApplication
@@ -85,10 +94,20 @@ class Ts3AudioEngine(
     private var voiceActivationThreshold: Float = settings.voiceActivationThreshold()
 
     @Volatile
-    private var preferredInputDeviceId: Int? = settings.inputDeviceId()
+    private var processing = settings.audioProcessingSettings()
+
+    fun audioProcessingSettings(): AudioProcessingSettings = processing
+
+    fun setAudioProcessingSettings(value: AudioProcessingSettings) {
+        settings.setAudioProcessingSettings(value)
+        processing = value
+    }
 
     @Volatile
-    private var preferredOutputDeviceId: Int? = settings.outputDeviceId()
+    private var inputPreference = settings.inputDevicePreference()
+
+    @Volatile
+    private var outputPreference = settings.outputDevicePreference()
 
     @Volatile
     private var micLevel = 0f
@@ -134,6 +153,121 @@ class Ts3AudioEngine(
     private val audioManager =
         appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
+    private data class RoutedAudio(val plan: VoiceAudioRoute, val generation: Long, val ready: Boolean = true)
+    @Volatile private var route = RoutedAudio(VoiceAudioRoute(null, null, false), 0)
+    @Volatile private var routeThread: HandlerThread? = null
+    private var routeHandler: Handler? = null
+    private var deviceCallback: AudioDeviceCallback? = null
+    private var refreshRoute: Runnable? = null
+    private var ownsAudioMode = false
+    private var legacyScoRequested = false
+    private var requestedCommunicationId: Int? = null
+    private var lastCommunicationId: Int? = null
+    private var lastRouteAttemptAt = 0L
+    private var routeAttempts = 0
+    private var legacyScoConnected = false
+    private var lastScoConnected = false
+    private var scoReceiver: BroadcastReceiver? = null
+    private var communicationListener: AudioManager.OnCommunicationDeviceChangedListener? = null
+
+    private fun AudioDeviceInfo.port() = AudioPort(
+        id, type, if (Build.VERSION.SDK_INT >= 28) address else "", productName.toString()
+    )
+
+    private fun availableInputs() = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
+        .filter { it.isSource && isPhysicalInputType(it.type) }
+
+    private fun availableOutputs() = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        .filter { it.isSink && isPhysicalOutputType(it.type) }
+
+    private fun communicationOutputs() = if (Build.VERSION.SDK_INT >= 31) {
+        audioManager.availableCommunicationDevices.filter { it.isSink && isPhysicalOutputType(it.type) }
+    } else {
+        availableOutputs().filterNot { AudioRoutePolicy.isMediaOnly(it.type) }
+    }
+
+    // Include media-only sinks (A2DP speakers/headphones) as well as call sinks.
+    private fun selectableOutputs() = (availableOutputs() + communicationOutputs()).distinctBy { it.id }
+
+    private fun logRoute(kind: String, details: String) {
+        ConnectionDiagnostics.event("audio.$kind", details)
+    }
+
+    private fun startRouteMonitoring() {
+        val thread = HandlerThread("TS3-AudioRouting").apply { start() }
+        val handler = Handler(thread.looper)
+        routeThread = thread
+        routeHandler = handler
+        val refresh = Runnable {
+            synchronized(this) {
+                if (routeThread === thread && attached.get()) {
+                    runCatching { applyCommunicationRoute() }
+                        .onFailure { logRoute("refresh.failed", "type=${it.javaClass.simpleName}") }
+                }
+            }
+        }
+        refreshRoute = refresh
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = changed()
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = changed()
+            private fun changed() {
+                // Bluetooth often exposes input and output in separate callbacks.
+                handler.removeCallbacks(refresh)
+                handler.postDelayed(refresh, 120L)
+                // A second pass handles OEM policies publishing call routes later.
+                handler.postDelayed(refresh, 1000L)
+                handler.postDelayed(refresh, 3000L)
+            }
+        }
+        deviceCallback = callback
+        audioManager.registerAudioDeviceCallback(callback, handler)
+        if (Build.VERSION.SDK_INT >= 31) {
+            val listener = AudioManager.OnCommunicationDeviceChangedListener { _ ->
+                // Do not cancel the delayed topology retry if the policy changes mid-switch.
+                handler.post(refresh)
+            }
+            audioManager.addOnCommunicationDeviceChangedListener({ task -> handler.post(task) }, listener)
+            communicationListener = listener
+        } else {
+            @Suppress("DEPRECATION")
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    synchronized(this@Ts3AudioEngine) {
+                        if (routeThread !== thread) return
+                        legacyScoConnected = intent.getIntExtra(AudioManager.EXTRA_SCO_AUDIO_STATE, -1) ==
+                            AudioManager.SCO_AUDIO_STATE_CONNECTED
+                        logRoute("sco.state", "connected=$legacyScoConnected")
+                        handler.post(refresh)
+                    }
+                }
+            }
+            @Suppress("DEPRECATION")
+            val filter = IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED)
+            // Only API 26–30; this sticky system event reports asynchronously established SCO.
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            appContext.registerReceiver(receiver, filter, null, handler)
+            scoReceiver = receiver
+        }
+    }
+
+    private fun stopRouteMonitoring() {
+        deviceCallback?.let { runCatching { audioManager.unregisterAudioDeviceCallback(it) } }
+        deviceCallback = null
+        if (Build.VERSION.SDK_INT >= 31) {
+            communicationListener?.let { runCatching { audioManager.removeOnCommunicationDeviceChangedListener(it) } }
+        }
+        communicationListener = null
+        scoReceiver?.let { runCatching { appContext.unregisterReceiver(it) } }
+        scoReceiver = null
+        legacyScoConnected = false
+        lastScoConnected = false
+        routeHandler?.removeCallbacksAndMessages(null)
+        routeThread?.quitSafely()
+        routeThread = null
+        routeHandler = null
+        refreshRoute = null
+    }
+
     private val encoder: OpusEncoder = OpusEncoder(
         SAMPLE_RATE,
         TX_CHANNELS,
@@ -147,6 +281,7 @@ class Ts3AudioEngine(
         opus.setPacketLossPercent(10)
     }
 
+    @Synchronized
     fun attach(socket: Any): Result<Unit> = runCatching {
         detach()
 
@@ -159,10 +294,10 @@ class Ts3AudioEngine(
         installVoiceConsumer(socket, "setVoiceHandler", whisper = false)
         installVoiceConsumer(socket, "setWhisperHandler", whisper = true)
 
-        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-        applyCommunicationRoute()
-
         attached.set(true)
+        ownsAudioMode = true
+        applyCommunicationRoute()
+        startRouteMonitoring()
         lastError = null
 
         if (inputMode == AudioInputMode.ALWAYS_ON) {
@@ -178,14 +313,17 @@ class Ts3AudioEngine(
 
         Unit
     }.onFailure {
+        detach()
         lastError = rootMessage(it)
         Log.e(TAG, "Audio attach failed: ${rootMessage(it)}", rootThrowable(it))
     }
 
+    @Synchronized
     fun detach() {
+        attached.set(false)
+        stopRouteMonitoring()
         stopCapture(keepAlwaysOnRequest = false)
         alwaysOnRequested.set(inputMode == AudioInputMode.ALWAYS_ON)
-        attached.set(false)
 
         playbackSessions.values.forEach { it.close() }
         playbackSessions.clear()
@@ -198,24 +336,31 @@ class Ts3AudioEngine(
         outgoingPackets.clear()
         micLevel = 0f
 
-        runCatching {
-            audioManager.mode = AudioManager.MODE_NORMAL
+        // Monitoring/metadata-only backends never acquired the audio mode.
+        if (ownsAudioMode) {
+            ownsAudioMode = false
+            awaitMicrophoneRelease()
+            runCatching { releaseCommunicationRoute() }
+            runCatching { audioManager.mode = AudioManager.MODE_NORMAL }
+            logRoute("released", "mode=${audioManager.mode}")
         }
     }
 
+    @Synchronized
     fun startTransmit(): Result<Unit> = runCatching {
         check(inputMode == AudioInputMode.PTT) {
             "Push-to-Talk is disabled while AlwaysOn mode is selected"
         }
         checkAudioCaptureAvailable()
 
+        if (!captureActive.get()) check(awaitMicrophoneRelease()) { "Previous microphone capture is still stopping" }
         if (!captureActive.compareAndSet(false, true)) {
             transmitting.set(true)
             return@runCatching Unit
         }
 
         outgoingPackets.clear()
-        transmitting.set(true)
+        transmitting.set(false)
         startCaptureThread(AudioInputMode.PTT)
         Unit
     }.onFailure {
@@ -230,6 +375,7 @@ class Ts3AudioEngine(
         stopCapture(keepAlwaysOnRequest = true)
     }
 
+    @Synchronized
     fun startAlwaysOn(): Result<Unit> = runCatching {
         check(inputMode == AudioInputMode.ALWAYS_ON) {
             "AlwaysOn mode is not selected"
@@ -237,6 +383,7 @@ class Ts3AudioEngine(
         alwaysOnRequested.set(true)
         checkAudioCaptureAvailable()
 
+        if (!captureActive.get()) check(awaitMicrophoneRelease()) { "Previous microphone capture is still stopping" }
         if (!captureActive.compareAndSet(false, true)) {
             return@runCatching Unit
         }
@@ -264,6 +411,7 @@ class Ts3AudioEngine(
 
     fun voiceActivationThreshold(): Float = voiceActivationThreshold
 
+    @Synchronized
     fun setAudioInputSettings(
         mode: AudioInputMode,
         threshold: Float
@@ -307,16 +455,18 @@ class Ts3AudioEngine(
             if (mode == AudioInputMode.ALWAYS_ON) "TS3-VoiceActivation" else "TS3-Microphone"
         ).apply {
             priority = Thread.MAX_PRIORITY
-            start()
         }
         captureThread = thread
+        thread.start()
     }
 
+    @Synchronized
     private fun stopCapture(keepAlwaysOnRequest: Boolean) {
         val wasSending = transmitting.getAndSet(false)
         captureActive.set(false)
         captureThread?.interrupt()
-        captureThread = null
+        // Keep the thread reference until its finally block has released AudioRecord.
+        // A camera stream must not open its recorder while this thread is still alive.
         outgoingPackets.clear()
         if (wasSending) offerPacket(ByteArray(0))
         micLevel = 0f
@@ -332,12 +482,13 @@ class Ts3AudioEngine(
      * voice stream. Local mute is implemented by stopping AudioRecord and making
      * isReady() false; the backend separately publishes client_input_muted.
      */
+    @Synchronized
     fun setInputMuted(muted: Boolean) {
+        inputMuted = muted
         if (muted) {
             stopCapture(keepAlwaysOnRequest = true)
         }
 
-        inputMuted = muted
         outgoingPackets.clear()
         micLevel = 0f
 
@@ -353,36 +504,30 @@ class Ts3AudioEngine(
 
     }
 
+    /** Wait for the stopped capture thread to release the physical microphone. */
+    @Synchronized
+    internal fun awaitMicrophoneRelease(): Boolean {
+        val thread = captureThread ?: return true
+        if (thread.isAlive) {
+            try { thread.join(750) } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
+        }
+        if (thread.isAlive) return false
+        captureThread = null
+        return true
+    }
+
     fun isInputMuted(): Boolean = inputMuted
 
-    fun inputDevices(): List<AudioDeviceOption> {
-        val physical = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
-            .asSequence()
-            .filter { it.isSource }
-            .filter { isPhysicalInputType(it.type) }
-            .distinctBy { "${it.type}:${it.productName.toString().trim().lowercase()}" }
-            .map { AudioDeviceOption(it.id, deviceLabel(it), it.type) }
-            .toList()
+    fun inputDevices(): List<AudioDeviceOption> =
+        listOf(AudioDeviceOption(null, "System default")) +
+            availableInputs().map { AudioDeviceOption(it.id, deviceLabel(it), it.type) }
 
-        return listOf(AudioDeviceOption(null, "System default")) + physical
-    }
-
-    fun outputDevices(): List<AudioDeviceOption> {
-        val candidates = if (android.os.Build.VERSION.SDK_INT >= 31) {
-            audioManager.availableCommunicationDevices
-        } else {
-            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
-        }
-
-        val physical = candidates.asSequence()
-            .filter { it.isSink }
-            .filter { isPhysicalOutputType(it.type) }
-            .distinctBy { "${it.type}:${it.productName.toString().trim().lowercase()}" }
-            .map { AudioDeviceOption(it.id, deviceLabel(it), it.type) }
-            .toList()
-
-        return listOf(AudioDeviceOption(null, "System default")) + physical
-    }
+    fun outputDevices(): List<AudioDeviceOption> =
+        listOf(AudioDeviceOption(null, "System default")) +
+            selectableOutputs().map { AudioDeviceOption(it.id, deviceLabel(it), it.type) }
 
     private fun isPhysicalInputType(type: Int): Boolean =
         type == AudioDeviceInfo.TYPE_BUILTIN_MIC ||
@@ -403,36 +548,44 @@ class Ts3AudioEngine(
             type == AudioDeviceInfo.TYPE_USB_DEVICE ||
             type == AudioDeviceInfo.TYPE_USB_HEADSET ||
             type == AudioDeviceInfo.TYPE_USB_ACCESSORY ||
-            type == AudioDeviceInfo.TYPE_HEARING_AID ||
+            (Build.VERSION.SDK_INT >= 28 && type == AudioDeviceInfo.TYPE_HEARING_AID) ||
             (android.os.Build.VERSION.SDK_INT >= 31 &&
                 (type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_BLE_SPEAKER))
 
 
-    fun preferredInputDeviceId(): Int? = preferredInputDeviceId
+    fun preferredInputDeviceId(): Int? = inputPreference.resolve(availableInputs().map { it.port() })?.id
 
-    fun preferredOutputDeviceId(): Int? = preferredOutputDeviceId
+    fun preferredOutputDeviceId(): Int? = outputPreference.resolve(selectableOutputs().map { it.port() })?.id
 
-    fun setPreferredInputDevice(id: Int?) {
-        preferredInputDeviceId = id
-        settings.setInputDeviceId(id)
-
-    }
-
-    fun setPreferredOutputDevice(id: Int?): Result<Unit> = runCatching {
-        preferredOutputDeviceId = id
-        settings.setOutputDeviceId(id)
-
-        applyCommunicationRoute()
-
-        playbackSessions.values.forEach { session ->
-            session.applyPreferredDevice()
+    @Synchronized
+    fun setPreferredDevices(inputId: Int?, outputId: Int?, changeInput: Boolean, changeOutput: Boolean): Result<Unit> = runCatching {
+        val input = availableInputs().firstOrNull { it.id == inputId }
+        val output = selectableOutputs().firstOrNull { it.id == outputId }
+        check(!changeInput || inputId == null || input != null) { "Input device disconnected" }
+        check(!changeOutput || outputId == null || output != null) { "Output device disconnected" }
+        if (changeInput) {
+            inputPreference = AudioPortPreference.of(input?.port())
+            settings.setInputDevicePreference(inputPreference)
         }
-
-
-        Unit
+        if (changeOutput) {
+            outputPreference = AudioPortPreference.of(output?.port())
+            settings.setOutputDevicePreference(outputPreference)
+        }
+        if (changeInput || changeOutput) {
+            lastRouteAttemptAt = 0L
+            routeAttempts = 0
+        }
+        if (attached.get()) {
+            val accepted = applyCommunicationRoute()
+            refreshRoute?.let { refresh ->
+                routeHandler?.postDelayed(refresh, 1000L)
+                routeHandler?.postDelayed(refresh, 3000L)
+            }
+            check(accepted) { "Android rejected the selected communication device" }
+        }
     }.onFailure {
         lastError = rootMessage(it)
-        Log.e(TAG, "Output routing failed: ${rootMessage(it)}", rootThrowable(it))
+        Log.e(TAG, "Audio routing failed: ${rootMessage(it)}", rootThrowable(it))
     }
 
     fun setPlaybackMuted(muted: Boolean) {
@@ -594,11 +747,39 @@ class Ts3AudioEngine(
 
     }
 
-    @Suppress("MissingPermission")
     private fun captureLoop(mode: AudioInputMode) {
+        try {
+            while (captureActive.get() && !Thread.currentThread().isInterrupted) {
+                val selectedRoute = route
+                // Some OEMs confirm the communication route only after recording
+                // begins. The capture loop discards mismatched Bluetooth input.
+                captureRoute(mode, selectedRoute)
+                if (selectedRoute == route) break
+            }
+        } finally {
+            if (transmitting.getAndSet(false)) {
+                outgoingPackets.clear()
+                offerPacket(ByteArray(0))
+            }
+            captureActive.set(false)
+            micLevel = 0f
+        }
+    }
+
+    @Suppress("MissingPermission")
+    private fun captureRoute(mode: AudioInputMode, selectedRoute: RoutedAudio) {
         var recorder: AudioRecord? = null
         var aec: AcousticEchoCanceler? = null
         var ns: NoiseSuppressor? = null
+        var agc: AutomaticGainControl? = null
+
+        fun configure(effect: AudioEffect?, enabled: Boolean, name: String) {
+            if (effect == null) return
+            runCatching {
+                val result = effect.setEnabled(enabled)
+                if (result != AudioEffect.SUCCESS) Log.w(TAG, "$name control returned $result")
+            }.onFailure { Log.w(TAG, "$name unavailable", it) }
+        }
 
         try {
             val minBuffer = AudioRecord.getMinBufferSize(
@@ -607,64 +788,96 @@ class Ts3AudioEngine(
             check(minBuffer > 0) { "AudioRecord unsupported: minBuffer=$minBuffer" }
             val bufferBytes = max(minBuffer * 2, FRAME_SAMPLES * 2 * 4)
 
-            recorder = createRecorder(MediaRecorder.AudioSource.VOICE_COMMUNICATION, bufferBytes)
-                ?: createRecorder(MediaRecorder.AudioSource.MIC, bufferBytes)
+            val source = if (selectedRoute.plan.media) MediaRecorder.AudioSource.VOICE_RECOGNITION
+                else MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            recorder = createRecorder(source, bufferBytes, selectedRoute.plan)
+                ?: createRecorder(MediaRecorder.AudioSource.MIC, bufferBytes, selectedRoute.plan)
                 ?: error("Could not initialize AudioRecord at 48 kHz mono")
 
-            if (AcousticEchoCanceler.isAvailable()) {
-                aec = AcousticEchoCanceler.create(recorder.audioSessionId)
-                aec?.enabled = true
+            val session = recorder.audioSessionId
+            // OEM effects are optional and must never prevent voice capture.
+            aec = runCatching { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(session) else null }.getOrNull()
+            ns = runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(session) else null }.getOrNull()
+            agc = runCatching { if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(session) else null }.getOrNull()
+            var applied: AudioProcessingSettings? = null
+            fun applyProcessingIfChanged() {
+                val requested = processing
+                if (requested == applied) return
+                configure(aec, requested.echoCancellation, "AEC")
+                configure(ns, requested.noiseSuppression, "NS")
+                configure(agc, requested.automaticGain, "AGC")
+                applied = requested
             }
-            if (NoiseSuppressor.isAvailable()) {
-                ns = NoiseSuppressor.create(recorder.audioSessionId)
-                ns?.enabled = true
-            }
+            applyProcessingIfChanged()
 
             val pcm = ShortArray(FRAME_SAMPLES)
             val encoded = ByteArray(MAX_OPUS_PACKET)
             var lastVoiceAt = 0L
             var voiceOpen = false
+            if (!captureActive.get() || selectedRoute != route || Thread.currentThread().isInterrupted) return
             recorder.startRecording()
-
-            while (captureActive.get() && !Thread.currentThread().isInterrupted) {
-                var offset = 0
-                while (offset < FRAME_SAMPLES && captureActive.get() && !Thread.currentThread().isInterrupted) {
-                    val read = recorder.read(pcm, offset, FRAME_SAMPLES - offset, AudioRecord.READ_BLOCKING)
-                    if (read < 0) error("AudioRecord.read failed: $read")
-                    offset += read
-                }
-                if (offset != FRAME_SAMPLES) break
-
-                updateMicLevel(pcm)
-                val shouldSend = when (mode) {
-                    AudioInputMode.PTT -> true
-                    AudioInputMode.ALWAYS_ON -> {
-                        val now = System.currentTimeMillis()
-                        if (micLevel >= voiceActivationThreshold) lastVoiceAt = now
-                        lastVoiceAt > 0L && now - lastVoiceAt <= VOX_HANGOVER_MS
-                    }
-                }
-
-                val activeVoice = shouldSend && !inputMuted
-
-                if (!activeVoice) {
-                    transmitting.set(false)
-                    if (voiceOpen) {
-                        outgoingPackets.clear()
-                        offerPacket(ByteArray(0))
-                        voiceOpen = false
-                    }
-                    continue
-                }
-
-                transmitting.set(true)
-                voiceOpen = true
-
-                val bytes: Int = synchronized(encoder) {
-                    encoder.encode(pcm, 0, FRAME_SAMPLES, encoded, 0, encoded.size)
-                }
-                if (bytes > 0) offerPacket(encoded.copyOf(bytes))
+            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "AudioRecord did not start" }
+            val recording = recorder
+            val routingListener = AudioRouting.OnRoutingChangedListener { routing ->
+                logRoute("capture.routed", "type=${routing.routedDevice?.type} id=${routing.routedDevice?.id}")
             }
+            recording.addOnRoutingChangedListener(routingListener, null)
+            try {
+                logRoute("capture.started", "mode=$mode source=$source route=${selectedRoute.plan.input?.type} actual=${recording.routedDevice?.type}")
+                while (captureActive.get() && selectedRoute == route && !Thread.currentThread().isInterrupted) {
+                    applyProcessingIfChanged()
+                    var offset = 0
+                    while (offset < FRAME_SAMPLES && captureActive.get() && selectedRoute == route && !Thread.currentThread().isInterrupted) {
+                        val read = recorder.read(pcm, offset, FRAME_SAMPLES - offset, AudioRecord.READ_BLOCKING)
+                        if (read < 0) error("AudioRecord.read failed: $read")
+                        offset += read
+                    }
+                    if (offset != FRAME_SAMPLES || selectedRoute != route || !captureActive.get()) break
+                    if (selectedRoute.plan.output?.let { AudioRoutePolicy.isBluetoothMic(it.type) } == true &&
+                        (!selectedRoute.ready || recording.routedDevice?.type != selectedRoute.plan.output.type)) {
+                        // Wait for the paired headset source; don't leak samples from another mic.
+                        micLevel = 0f
+                        if (transmitting.getAndSet(false)) {
+                            outgoingPackets.clear()
+                            offerPacket(ByteArray(0))
+                            voiceOpen = false
+                        }
+                        continue
+                    }
+
+                    updateMicLevel(pcm)
+                    val shouldSend = when (mode) {
+                        AudioInputMode.PTT -> true
+                        AudioInputMode.ALWAYS_ON -> {
+                            val now = System.currentTimeMillis()
+                            if (micLevel >= voiceActivationThreshold) lastVoiceAt = now
+                            lastVoiceAt > 0L && now - lastVoiceAt <= VOX_HANGOVER_MS
+                        }
+                    }
+
+                    val activeVoice = shouldSend && !inputMuted
+
+                    if (!activeVoice) {
+                        transmitting.set(false)
+                        if (voiceOpen) {
+                            outgoingPackets.clear()
+                            offerPacket(ByteArray(0))
+                            voiceOpen = false
+                        }
+                        continue
+                    }
+
+                    transmitting.set(true)
+                    voiceOpen = true
+
+                    val bytes: Int = synchronized(encoder) {
+                        encoder.encode(pcm, 0, FRAME_SAMPLES, encoded, 0, encoded.size)
+                    }
+                    if (bytes > 0 && selectedRoute == route && captureActive.get() && !inputMuted) {
+                        offerPacket(encoded.copyOf(bytes))
+                    }
+                }
+            } finally { recording.removeOnRoutingChangedListener(routingListener) }
         } catch (t: Throwable) {
             lastError = rootMessage(t)
             Log.e(TAG, "Capture loop failed: ${rootMessage(t)}", rootThrowable(t))
@@ -672,12 +885,15 @@ class Ts3AudioEngine(
             runCatching {
                 if (recorder?.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder?.stop()
             }
-            runCatching { recorder?.release() }
             runCatching { aec?.release() }
             runCatching { ns?.release() }
-            transmitting.set(false)
-            captureActive.set(false)
-            micLevel = 0f
+            runCatching { agc?.release() }
+            runCatching { recorder?.release() }
+            if (selectedRoute != route && transmitting.getAndSet(false)) {
+                outgoingPackets.clear()
+                offerPacket(ByteArray(0))
+            }
+            logRoute("capture.stopped", "mode=$mode reroute=${selectedRoute != route}")
         }
     }
 
@@ -685,7 +901,8 @@ class Ts3AudioEngine(
     @Suppress("MissingPermission")
     private fun createRecorder(
         source: Int,
-        bufferBytes: Int
+        bufferBytes: Int,
+        plan: VoiceAudioRoute
     ): AudioRecord? = runCatching {
         val recorder = AudioRecord(
             source,
@@ -700,67 +917,129 @@ class Ts3AudioEngine(
             return@runCatching null
         }
 
-        preferredInputDeviceId?.let { id ->
-            val device = audioManager
-                .getDevices(AudioManager.GET_DEVICES_INPUTS)
-                .firstOrNull { it.id == id }
-
+        try {
+            val device = plan.input?.let { port -> availableInputs().firstOrNull { it.id == port.id } }
             if (device != null) {
                 val applied = recorder.setPreferredDevice(device)
-
+                logRoute("capture.preference", "id=${device.id} type=${device.type} accepted=$applied")
             }
+            recorder
+        } catch (error: Throwable) {
+            recorder.release()
+            throw error
         }
-
-        recorder
     }.getOrNull()
 
-    private fun applyCommunicationRoute() {
-        val id = preferredOutputDeviceId
-
-        if (android.os.Build.VERSION.SDK_INT >= 31) {
-            if (id == null) {
-                audioManager.clearCommunicationDevice()
-
-            } else {
-                val device = audioManager.availableCommunicationDevices
-                    .firstOrNull { it.id == id }
-
-                if (device != null) {
-                    val applied = audioManager.setCommunicationDevice(device)
-
-                } else {
-                    Log.w(TAG, "Requested communication device id=$id not available")
-                }
-            }
+    @Suppress("DEPRECATION")
+    private fun releaseCommunicationRoute() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            audioManager.clearCommunicationDevice()
         } else {
-            val device = id?.let { selectedId ->
-                audioManager
-                    .getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-                    .firstOrNull { it.id == selectedId }
+            if (legacyScoRequested) {
+                audioManager.stopBluetoothSco()
+                legacyScoRequested = false
             }
+            audioManager.isBluetoothScoOn = false
+            audioManager.isSpeakerphoneOn = false
+        }
+        requestedCommunicationId = null
+        lastCommunicationId = null
+        lastRouteAttemptAt = 0L
+        routeAttempts = 0
+    }
 
-            @Suppress("DEPRECATION")
-            runCatching {
-                audioManager.isSpeakerphoneOn =
-                    device?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+    /** Recompute the route independently of PTT. Never change global mode on a PTT press. */
+    @Suppress("DEPRECATION")
+    private fun applyCommunicationRoute(): Boolean {
+        if (!attached.get()) return true
+        val inputs = availableInputs()
+        val outputs = selectableOutputs()
+        val communication = communicationOutputs()
+        // Migrate legacy IDs to stable device keys once the original port is present.
+        if (inputPreference.key == null && inputPreference.id != null) {
+            inputPreference.resolve(inputs.map { it.port() })?.let {
+                inputPreference = AudioPortPreference.of(it)
+                settings.setInputDevicePreference(inputPreference)
             }
         }
-    }
-
-    private fun findOutputDevice(): AudioDeviceInfo? {
-        val id = preferredOutputDeviceId ?: return null
-
-        return audioManager
-            .getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            .firstOrNull { it.id == id }
-            ?: if (android.os.Build.VERSION.SDK_INT >= 31) {
-                audioManager.availableCommunicationDevices
-                    .firstOrNull { it.id == id }
-            } else {
-                null
+        if (outputPreference.key == null && outputPreference.id != null) {
+            outputPreference.resolve(outputs.map { it.port() })?.let {
+                outputPreference = AudioPortPreference.of(it)
+                settings.setOutputDevicePreference(outputPreference)
             }
+        }
+        val plan = AudioRoutePolicy.select(
+            inputs.map { it.port() }, outputs.map { it.port() }, communication.map { it.port() },
+            inputPreference, outputPreference,
+            if (Build.VERSION.SDK_INT >= 31) audioManager.communicationDevice?.id else null
+        )
+        val mode = if (plan.media) AudioManager.MODE_NORMAL else AudioManager.MODE_IN_COMMUNICATION
+        val changed = route.plan != plan
+        if (changed) routeAttempts = 0
+        val now = android.os.SystemClock.elapsedRealtime()
+        val modeChanged = route.generation == 0L || changed || lastRouteAttemptAt == 0L
+        var accepted = true
+        if (plan.media) {
+            if (changed || requestedCommunicationId != null || legacyScoRequested) releaseCommunicationRoute()
+            if (modeChanged && audioManager.mode != mode) audioManager.mode = mode
+        } else {
+            if (modeChanged && audioManager.mode != mode) audioManager.mode = mode
+            val device = communication.firstOrNull { it.id == plan.output?.id }
+            if (Build.VERSION.SDK_INT >= 31) {
+                if (device == null) {
+                    if (changed || requestedCommunicationId != null) releaseCommunicationRoute()
+                } else if (changed || lastRouteAttemptAt == 0L ||
+                    ((requestedCommunicationId != device.id || audioManager.communicationDevice?.id != device.id) &&
+                        routeAttempts < 3 && now - lastRouteAttemptAt >= 900L)) {
+                    routeAttempts++
+                    lastRouteAttemptAt = now
+                    accepted = audioManager.setCommunicationDevice(device)
+                    if (!accepted) {
+                        audioManager.clearCommunicationDevice()
+                        accepted = audioManager.setCommunicationDevice(device)
+                    }
+                    requestedCommunicationId = if (accepted) device.id else null
+                    logRoute("communication.request", "type=${device.type} id=${device.id} accepted=$accepted actual=${audioManager.communicationDevice?.id}")
+                }
+            } else {
+                val sco = device?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                if (sco && !legacyScoRequested) {
+                    audioManager.startBluetoothSco()
+                    legacyScoRequested = true
+                    audioManager.isBluetoothScoOn = true
+                } else if (!sco && legacyScoRequested) {
+                    audioManager.stopBluetoothSco()
+                    audioManager.isBluetoothScoOn = false
+                    legacyScoRequested = false
+                }
+                if (changed || lastRouteAttemptAt == 0L) {
+                    audioManager.isSpeakerphoneOn = device?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                    lastRouteAttemptAt = now
+                }
+                requestedCommunicationId = device?.id
+            }
+        }
+        val actualId = if (Build.VERSION.SDK_INT >= 31 && !plan.media) audioManager.communicationDevice?.id else null
+        val effectiveChanged = actualId != lastCommunicationId || lastScoConnected != legacyScoConnected
+        lastCommunicationId = actualId
+        lastScoConnected = legacyScoConnected
+        if (modeChanged) lastRouteAttemptAt = now
+        val bluetoothCall = plan.output?.let { AudioRoutePolicy.isBluetoothMic(it.type) } == true
+        val ready = !bluetoothCall || if (Build.VERSION.SDK_INT >= 31) {
+            actualId == plan.output?.id
+        } else legacyScoConnected
+        if (changed || effectiveChanged || modeChanged || ready != route.ready) {
+            route = RoutedAudio(plan, route.generation + 1, ready)
+            // Preserve decoder state and individual volume, but release incompatible AudioTracks
+            // now, so the next packet opens a track with fresh Android routing/attributes.
+            playbackSessions.values.forEach { it.invalidateTrack() }
+            logRoute("changed", "generation=${route.generation} media=${plan.media} output=${plan.output?.type}:${plan.output?.id} input=${plan.input?.type}:${plan.input?.id} mode=${audioManager.mode} ready=$ready")
+            logRoute("devices", "inputs=${inputs.joinToString(",") { "${it.type}:${it.id}" }} outputs=${outputs.joinToString(",") { "${it.type}:${it.id}" }} communication=${communication.joinToString(",") { "${it.type}:${it.id}" }}")
+        }
+        return accepted
     }
 
+    @SuppressLint("InlinedApi")
     private fun deviceLabel(device: AudioDeviceInfo): String {
         val type = when (device.type) {
             AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "Earpiece"
@@ -768,8 +1047,11 @@ class Ts3AudioEngine(
             AudioDeviceInfo.TYPE_BUILTIN_MIC -> "Built-in mic"
             AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Wired headset"
             AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Wired headphones"
-            AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth headset"
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth audio"
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth headset (calls)"
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth audio (stereo)"
+            AudioDeviceInfo.TYPE_BLE_HEADSET -> "Bluetooth LE headset"
+            AudioDeviceInfo.TYPE_BLE_SPEAKER -> "Bluetooth LE speaker"
+            AudioDeviceInfo.TYPE_HEARING_AID -> "Hearing aid"
             AudioDeviceInfo.TYPE_USB_DEVICE -> "USB audio"
             AudioDeviceInfo.TYPE_USB_HEADSET -> "USB headset"
             AudioDeviceInfo.TYPE_USB_ACCESSORY -> "USB accessory"
@@ -810,6 +1092,7 @@ class Ts3AudioEngine(
     }
 
     private fun handleIncoming(packet: Any, whisper: Boolean) {
+        if (!attached.get()) return
         try {
             val payload = extractByteArray(packet)
 
@@ -1037,126 +1320,130 @@ class Ts3AudioEngine(
     ) {
         private val decoder: OpusDecoder = OpusDecoder(SAMPLE_RATE, channels)
 
-        private val audioTrack: AudioTrack = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(SAMPLE_RATE)
-                    .setChannelMask(
-                        if (channels == 2) {
-                            AudioFormat.CHANNEL_OUT_STEREO
-                        } else {
-                            AudioFormat.CHANNEL_OUT_MONO
-                        }
-                    )
-                    .build()
-            )
-            .setBufferSizeInBytes(
-                max(
-                    AudioTrack.getMinBufferSize(
-                        SAMPLE_RATE,
-                        if (channels == 2) {
-                            AudioFormat.CHANNEL_OUT_STEREO
-                        } else {
-                            AudioFormat.CHANNEL_OUT_MONO
-                        },
-                        AudioFormat.ENCODING_PCM_16BIT
-                    ),
-                    SAMPLE_RATE * channels
-                )
-            )
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
+        private var audioTrack: AudioTrack? = null
+        private var trackListener: AudioRouting.OnRoutingChangedListener? = null
+        private var trackGeneration = -1L
+        private val pcm = ShortArray(MAX_DECODE_SAMPLES * channels)
+        private val convertedPcm = ShortArray(MAX_DECODE_SAMPLES * 2)
 
-        @Volatile
-        private var mutedNow = muted
+        @Volatile private var mutedNow = muted
+        @Volatile private var individualVolume = clientVolume(clientId)
+        @Volatile private var closed = false
 
-        @Volatile
-        private var individualVolume = clientVolume(clientId)
-
-        @Volatile
-        private var closed = false
-
-        init {
-            applyPreferredDevice()
-            setMuted(muted)
-            audioTrack.play()
-        }
-
-        fun applyPreferredDevice() {
-            val device = findOutputDevice()
-            val applied = runCatching {
-                audioTrack.setPreferredDevice(device)
-            }.getOrDefault(false)
-
-
+        private fun newTrack(selectedRoute: RoutedAudio): AudioTrack {
+            val plan = selectedRoute.plan
+            // OPUS_VOICE is mono, but duplicate it to stereo PCM for media sinks.
+            // OPUS_MUSIC retains the original left/right channels.
+            val playbackChannels = if (plan.media) 2 else if (plan.classicSco) 1 else channels
+            val mask = if (playbackChannels == 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(if (plan.media) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(if (channels == 2) AudioAttributes.CONTENT_TYPE_MUSIC else AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build())
+                .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(SAMPLE_RATE).setChannelMask(mask).build())
+                .setBufferSizeInBytes(max(AudioTrack.getMinBufferSize(SAMPLE_RATE, mask,
+                    AudioFormat.ENCODING_PCM_16BIT), SAMPLE_RATE * playbackChannels))
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+            try {
+                check(track.state == AudioTrack.STATE_INITIALIZED) { "AudioTrack initialization failed" }
+                // Communication routing is owned by AudioManager, not per-track hints.
+                // A2DP/media sinks are intentionally outside availableCommunicationDevices.
+                if (plan.media || Build.VERSION.SDK_INT < 31 && !plan.classicSco) {
+                    val device = plan.output?.let { port -> availableOutputs().firstOrNull { it.id == port.id } }
+                    val accepted = track.setPreferredDevice(device)
+                    logRoute("playback.preference", "type=${device?.type} id=${device?.id} accepted=$accepted")
+                }
+                track.setVolume(if (mutedNow) 0f else individualVolume.coerceAtMost(1f))
+                val listener = AudioRouting.OnRoutingChangedListener { routing ->
+                    logRoute("playback.routed", "type=${routing.routedDevice?.type} id=${routing.routedDevice?.id}")
+                }
+                track.addOnRoutingChangedListener(listener, null)
+                trackListener = listener
+                track.play()
+                logRoute("playback.opened", "media=${plan.media} channels=$playbackChannels actual=${track.routedDevice?.type}")
+                return track
+            } catch (error: Throwable) {
+                trackListener?.let { runCatching { track.removeOnRoutingChangedListener(it) } }
+                trackListener = null
+                track.release()
+                throw error
+            }
         }
 
         @Synchronized
         fun decodeAndPlay(payload: ByteArray) {
-            if (closed) return
-
-            // 120 ms is the maximum Opus packet duration at 48 kHz.
-            val pcm = ShortArray(MAX_DECODE_SAMPLES * channels)
-            val samplesPerChannel: Int = decoder.decode(
-                payload,
-                0,
-                payload.size,
-                pcm,
-                0,
-                MAX_DECODE_SAMPLES,
-                false
-            )
-
-            val shorts = samplesPerChannel * channels
-            if (shorts > 0) {
-                if (individualVolume > 1f && !mutedNow) {
-                    val gain = individualVolume
-                    for (i in 0 until shorts) {
-                        pcm[i] = (pcm[i].toInt() * gain).toInt()
-                            .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                    }
+            if (closed || !attached.get()) return
+            val selectedRoute = route
+            val samples = decoder.decode(payload, 0, payload.size, pcm, 0, MAX_DECODE_SAMPLES, false)
+            if (samples <= 0) return
+            if (trackGeneration != selectedRoute.generation || audioTrack == null) {
+                invalidateTrack()
+                audioTrack = newTrack(selectedRoute)
+                trackGeneration = selectedRoute.generation
+            }
+            val track = audioTrack ?: return
+            val outputChannels = track.channelCount
+            val gain = if (individualVolume > 1f && !mutedNow) individualVolume else 1f
+            val total = samples * outputChannels
+            // An active track may be required to trigger asynchronous BT routing.
+            // Feed silence until the desired communication route is confirmed.
+            val output = if (!selectedRoute.ready) {
+                convertedPcm.fill(0, 0, total)
+                convertedPcm
+            } else convertPlaybackPcm(pcm, samples, channels, outputChannels, gain, convertedPcm)
+            val deadline = android.os.SystemClock.elapsedRealtime() + 20L
+            var offset = 0
+            while (offset < total && attached.get() && route == selectedRoute) {
+                val written = track.write(output, offset, total - offset, AudioTrack.WRITE_NON_BLOCKING)
+                if (written < 0) {
+                    logRoute("playback.write.failed", "code=$written")
+                    invalidateTrack()
+                    break
                 }
-                audioTrack.write(
-                    pcm,
-                    0,
-                    shorts,
-                    AudioTrack.WRITE_BLOCKING
-                )
+                offset += written
+                if (offset == total || android.os.SystemClock.elapsedRealtime() >= deadline) break
+                if (written == 0) {
+                    try { Thread.sleep(2L) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); break }
+                }
             }
         }
 
+        @Synchronized
         fun setMuted(muted: Boolean) {
             mutedNow = muted
             applyVolume()
         }
 
+        @Synchronized
         fun setIndividualVolume(value: Float) {
             individualVolume = value
             applyVolume()
         }
 
         private fun applyVolume() {
-            runCatching {
-                audioTrack.setVolume(if (mutedNow) 0f else individualVolume.coerceAtMost(1f))
-            }
+            runCatching { audioTrack?.setVolume(if (mutedNow) 0f else individualVolume.coerceAtMost(1f)) }
+        }
+
+        @Synchronized
+        fun invalidateTrack() {
+            val track = audioTrack ?: return
+            audioTrack = null
+            trackGeneration = -1
+            trackListener?.let { runCatching { track.removeOnRoutingChangedListener(it) } }
+            trackListener = null
+            runCatching { track.pause() }
+            runCatching { track.flush() }
+            runCatching { track.release() }
         }
 
         @Synchronized
         fun close() {
             if (closed) return
             closed = true
-
-            runCatching { audioTrack.pause() }
-            runCatching { audioTrack.flush() }
-            runCatching { audioTrack.stop() }
-            runCatching { audioTrack.release() }
+            invalidateTrack()
         }
     }
 

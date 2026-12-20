@@ -1,0 +1,44 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="update_available">Update available</string>
+    <string name="update_version">Version %1$s is ready to download.</string>
+    <string name="update_later">Later</string>
+    <string name="update_open">View release</string>
+    <string name="invite_qr_title">Server invitation</string>
+    <string name="invite_qr_failed">Could not generate the QR code. You can still share the link.</string>
+    <string name="invite_include_password">Include server password</string>
+    <string name="invite_password_warning">Anyone with the link or QR code can read the password.</string>
+    <string name="invite_share_link">Share Link</string>
+    <string name="invite_qr_invalid">Invalid or oversized QR code.</string>
+    <string name="invite_scan_prompt">Scan a server invitation QR code</string>
+    <string name="invite_scan_qr">Scan QR code</string>
+    <string name="home_add_server">Add server</string>
+    <string name="audio_processing">Microphone processing</string>
+    <string name="audio_noise">Noise suppression</string>
+    <string name="audio_noise_hint">Reduce background noise.</string>
+    <string name="audio_echo">Echo cancellation</string>
+    <string name="audio_echo_hint">Reduce sound from the speaker picked up by the mic.</string>
+    <string name="audio_gain">Automatic gain control</string>
+    <string name="audio_gain_hint">Adjust microphone gain automatically.</string>
+    <string name="audio_device_effects_hint">Effects depend on the device and audio route.</string>
+    <string name="audio_effect_unavailable">Not supported on this device.</string>
+    <string name="channel_expand">Expand channels</string>
+    <string name="channel_collapse">Collapse channels</string>
+    <string name="chat_unread">Unread messages: %1$d</string>
+    <string name="chat_bold">Bold</string>
+    <string name="chat_italic">Italic</string>
+    <string name="chat_underline">Underline</string>
+    <string name="chat_strike">Strikethrough</string>
+    <string name="chat_format">Text formatting</string>
+    <string name="home_monitor_on">MON</string>
+    <string name="home_monitor_off">OFF</string>
+    <string name="invite_resolve_failed">Could not resolve the invitation. Check the link or its expiration.</string>
+    <string name="invite_import_failed">Could not import this invitation.</string>
+    <string name="server_name_fallback">Server</string>
+    <string name="update_test_button">Test update notification</string>
+    <string name="update_test_hint">Show a local preview without checking for or publishing a release.</string>
+    <string name="update_test_title">Update available (test)</string>
+    <string name="update_test_no_download">Test only — there is no APK to download.</string>
+    <string name="audio_bluetooth_modes_hint">Bluetooth headset (calls) uses the headset microphone. Bluetooth audio (stereo) uses the phone microphone or another local input. Classic Bluetooth call audio may be mono; stereo with a headset microphone requires compatible hardware.</string>
+    <string name="audio_share_diagnostics">Share audio diagnostics</string>
+</resources>

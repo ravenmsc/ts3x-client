@@ -5,12 +5,16 @@
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA"/>
     <application
         android:name="com.morsen.ts3xclient.Ts3xApplication"
         android:allowBackup="false"
@@ -20,7 +24,7 @@
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.TeamSpeak">
         <service android:name=".VoiceSessionService" android:exported="false" android:foregroundServiceType="microphone|mediaPlayback" android:stopWithTask="false"/>
-        <service android:name=".ScreenShareService" android:exported="false" android:foregroundServiceType="mediaProjection" android:stopWithTask="false"/>
+        <service android:name=".ScreenShareService" android:exported="false" android:foregroundServiceType="mediaProjection|camera|microphone" android:stopWithTask="false"/>
         <activity
             android:name="com.morsen.ts3xclient.MainActivity"
             android:exported="true"

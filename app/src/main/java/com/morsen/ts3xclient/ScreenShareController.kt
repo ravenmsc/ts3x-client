@@ -63,11 +63,12 @@ internal class ScreenShareController(private val context: Context, private val b
     private var source: VideoSource? = null
     private var localTrack: VideoTrack? = null
     private var streamOptions = ScreenShareOptions.DEFAULT
-    @Volatile private var systemAudio: ScreenPlaybackAudio? = null
+    @Volatile private var streamAudio: StreamPcmCapture? = null
+    private var microphoneLease: Ts3jBackend.StreamMicrophoneLease? = null
     private var audioSource: AudioSource? = null
     private var screenAudioTrack: AudioTrack? = null
     private var audioDevice: JavaAudioDeviceModule? = null
-    private var capturer: ScreenCapturerAndroid? = null
+    private var capturer: VideoCapturer? = null
     private var captureTicket: String? = null
     private var texture: SurfaceTextureHelper? = null
     private var lastRotation = -1
@@ -132,7 +133,12 @@ internal class ScreenShareController(private val context: Context, private val b
     fun projectionServiceStopped(id: String?) = post {
         if (id != null && captureTicket == id) stopPublication(true)
     }
-    fun startProjection(id: String, data: Intent) = post {
+    fun captureOptions(id: String): ScreenShareOptions? = ticket.get()?.takeIf {
+        it.id == id && it.expires >= SystemClock.elapsedRealtime() &&
+            it.socket === backend.screenShareSocket() && it.channel == backend.currentChannelId
+    }?.options
+
+    fun startCapture(id: String, data: Intent?) = post {
         val consent = ticket.get()
         if (consent?.id != id || !ticket.compareAndSet(consent, null) ||
             consent.socket !== backend.screenShareSocket() || consent.channel != backend.currentChannelId ||
@@ -147,49 +153,67 @@ internal class ScreenShareController(private val context: Context, private val b
         publishState()
         try {
             ensureFactory()
-            source = factory!!.createVideoSource(true)
-            texture = SurfaceTextureHelper.create("TS3X screen frames", egl!!.eglBaseContext)
-            val capture = ScreenCapturerAndroid(data, object : MediaProjection.Callback() {
-                override fun onStop() { projectionServiceStopped(id) }
+            val camera = streamOptions.source == ScreenShareOptions.Source.CAMERA
+            source = factory!!.createVideoSource(!camera)
+            texture = SurfaceTextureHelper.create("TS3X stream frames", egl!!.eglBaseContext)
+            val capture: VideoCapturer
+            val size: Pair<Int, Int>
+            val output: Pair<Int, Int>
+            if (camera) {
+                check(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED) { context.getString(R.string.stream_permissions) }
+                val selected = cameraCapture(id)
+                capture = selected.first
+                size = selected.second
+                output = captureSize(size.first, size.second)
+            } else {
+                capture = ScreenCapturerAndroid(checkNotNull(data), object : MediaProjection.Callback() {
+                    override fun onStop() { projectionServiceStopped(id) }
 
-                // Android 14+ reports the selected app/display size and its changes.
-                // Do not resize using TS3X's orientation once this size is known.
-                override fun onCapturedContentResize(width: Int, height: Int) {
-                    post {
-                        if (captureTicket == id && width > 0 && height > 0) {
-                            capturedContentSizeKnown = true
-                            resizeCapture(captureSize(width, height))
+                    // Android 14+ reports the selected app/display size and its changes.
+                    override fun onCapturedContentResize(width: Int, height: Int) {
+                        post {
+                            if (captureTicket == id && width > 0 && height > 0) {
+                                capturedContentSizeKnown = true
+                                resizeCapture(captureSize(width, height))
+                            }
                         }
                     }
-                }
-            })
+                })
+                size = captureSize()
+                output = size
+            }
             capturer = capture
             capture.initialize(texture, context, source!!.capturerObserver)
-            val (width, height) = captureSize()
-            source!!.adaptOutputFormat(width, height, streamOptions.framesPerSecond)
-            capture.startCapture(width, height, streamOptions.framesPerSecond)
+            source!!.adaptOutputFormat(output.first, output.second, streamOptions.framesPerSecond)
+            capture.startCapture(size.first, size.second, streamOptions.framesPerSecond)
             if (streamOptions.captureAudio) {
                 check(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                    PackageManager.PERMISSION_GRANTED) { context.getString(R.string.screen_share_audio_permission) }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    systemAudio = ScreenPlaybackAudio(context, checkNotNull(capture.mediaProjection))
+                    PackageManager.PERMISSION_GRANTED) { context.getString(R.string.stream_permissions) }
+                streamAudio = if (camera) {
+                    microphoneLease = backend.acquireStreamMicrophone(consent.socket)
+                    StreamMicrophoneAudio()
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ScreenPlaybackAudio(context, checkNotNull((capture as ScreenCapturerAndroid).mediaProjection))
                 } else throw IllegalStateException(context.getString(R.string.screen_share_audio_unavailable))
                 val constraints = MediaConstraints().apply {
                     listOf("googEchoCancellation", "googAutoGainControl", "googNoiseSuppression",
                         "googHighpassFilter").forEach { key ->
-                        optional.add(MediaConstraints.KeyValuePair(key, "false"))
+                        optional.add(MediaConstraints.KeyValuePair(key, if (camera) "true" else "false"))
                     }
                 }
                 audioSource = factory!!.createAudioSource(constraints)
-                screenAudioTrack = factory!!.createAudioTrack("screen-audio", audioSource)
-                check(screenAudioTrack!!.setAudioProcessingOptions(AudioProcessingOptions.raw()).isSuccess) {
-                    "Cannot configure raw screen audio"
+                screenAudioTrack = factory!!.createAudioTrack("stream-audio", audioSource)
+                check(screenAudioTrack!!.setAudioProcessingOptions(
+                    if (camera) AudioProcessingOptions.communication() else AudioProcessingOptions.raw()).isSuccess) {
+                    "Cannot configure stream audio"
                 }
             }
-            activeCaptureSize = width to height
+            activeCaptureSize = size
             lastRotation = context.resources.configuration.orientation
             localTrack = factory!!.createVideoTrack("screen", source)
-            attemptName = "TS3X screen " + UUID.randomUUID().toString().take(8)
+            val prefix = if (camera) "TS3X camera " else "TS3X screen "
+            attemptName = prefix + UUID.randomUUID().toString().take(8)
             val startedName = attemptName!!
             attemptDeadline = SystemClock.elapsedRealtime() + 15_000
             publishState()
@@ -204,6 +228,38 @@ internal class ScreenShareController(private val context: Context, private val b
         } catch (error: Throwable) {
             stopPublication(true); report(error)
         }
+    }
+
+    private fun cameraCapture(id: String): Pair<CameraVideoCapturer, Pair<Int, Int>> {
+        val enumerator: CameraEnumerator = if (Camera2Enumerator.isSupported(context))
+            Camera2Enumerator(context) else Camera1Enumerator(true)
+        val front = streamOptions.cameraFacing == ScreenShareOptions.CameraFacing.FRONT
+        val name = enumerator.deviceNames.firstOrNull {
+            if (front) enumerator.isFrontFacing(it) else enumerator.isBackFacing(it)
+        } ?: error(context.getString(R.string.stream_camera_unavailable))
+        val formats = enumerator.getSupportedFormats(name).orEmpty()
+        // Prefer the closest supported resolution/aspect ratio; the track is
+        // additionally capped at the selected preset, including after rotation.
+        val format = formats.minByOrNull {
+            kotlin.math.abs(maxOf(it.width, it.height) - streamOptions.maxLongEdge) +
+                kotlin.math.abs(minOf(it.width, it.height) - streamOptions.maxShortEdge)
+        }
+        val size = (format?.width ?: streamOptions.maxLongEdge) to (format?.height ?: streamOptions.maxShortEdge)
+        fun fail(message: String) = post {
+            if (captureTicket == id) {
+                stopPublication(true)
+                report(IllegalStateException(message))
+            }
+        }
+        val capture = enumerator.createCapturer(name, object : CameraVideoCapturer.CameraEventsHandler {
+            override fun onCameraError(message: String) { fail(message) }
+            override fun onCameraDisconnected() { fail(context.getString(R.string.stream_camera_unavailable)) }
+            override fun onCameraFreezed(message: String) { fail(message) }
+            override fun onCameraOpening(cameraName: String) = Unit
+            override fun onCameraClosed() = Unit
+            override fun onFirstFrameAvailable() = Unit
+        }) ?: error(context.getString(R.string.stream_camera_unavailable))
+        return capture to size
     }
 
     fun stopPublishing() {
@@ -314,7 +370,7 @@ internal class ScreenShareController(private val context: Context, private val b
         try {
             val direction = RtpTransceiver.RtpTransceiverDirection.SEND_ONLY
             // Native TS6 viewers require an audio m-section before video, even for a silent screen.
-            // Only the optional playback-capture track is sent. TeamSpeak voice is independent.
+            // The optional track contains only the audio source selected for this stream.
             val track = screenAudioTrack
             val audio = if (track != null) {
                 peer.pc.addTransceiver(track,
@@ -553,10 +609,10 @@ internal class ScreenShareController(private val context: Context, private val b
         }
         own = null; attemptName = null; attemptDeadline = 0
         if (mutableState.value.watching?.publisher == backend.ownClientId) leaveWatch(false)
-        // Close the playback recorder before revoking the shared projection.
-        val audioCapture = systemAudio
-        systemAudio = null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) audioCapture?.close()
+        // Release the stream recorder before allowing the normal channel mic to resume.
+        val audioCapture = streamAudio
+        streamAudio = null
+        audioCapture?.close()
         publishers.values.toList().forEach(::closePeer)
         screenAudioTrack?.dispose(); screenAudioTrack = null
         audioSource?.dispose(); audioSource = null
@@ -565,6 +621,10 @@ internal class ScreenShareController(private val context: Context, private val b
         streamOptions = ScreenShareOptions.DEFAULT
         source?.dispose(); source = null
         texture?.dispose(); texture = null
+        microphoneLease?.let { lease ->
+            microphoneLease = null
+            backend.releaseStreamMicrophone(lease).onFailure(::report)
+        }
         if (stream != null) {
             directory.stop(stream.id); owners.remove(stream.id)
             if (notify && session === backend.screenShareSocket()) send(TeamSpeakStreams.stop(stream, backend.ownClientId)) { }
@@ -627,7 +687,7 @@ internal class ScreenShareController(private val context: Context, private val b
         if (watchDeadline > 0 && now > watchDeadline) {
             leaveWatch(true); report(IllegalStateException("Timed out waiting for the stream. Check the publisher and network/NAT restrictions."))
         }
-        if (capturer != null && !capturedContentSizeKnown) {
+        if (capturer is ScreenCapturerAndroid && !capturedContentSizeKnown) {
             val rotation = context.resources.configuration.orientation
             if (rotation != lastRotation) {
                 resizeCapture(captureSize())
@@ -675,7 +735,7 @@ internal class ScreenShareController(private val context: Context, private val b
         }
     }
     private fun resizeCapture(size: Pair<Int, Int>) {
-        val capture = capturer ?: return
+        val capture = capturer as? ScreenCapturerAndroid ?: return
         if (activeCaptureSize == size) return
         val (width, height) = size
         source?.adaptOutputFormat(width, height, streamOptions.framesPerSecond)
@@ -702,9 +762,9 @@ internal class ScreenShareController(private val context: Context, private val b
                 .setUseStereoInput(false)
                 .setUseHardwareAcousticEchoCanceler(false)
                 .setUseHardwareNoiseSuppressor(false)
-                .setAudioBufferCallback(ScreenAudioInput({ systemAudio }) { input, error ->
+                .setAudioBufferCallback(ScreenAudioInput({ streamAudio }) { input, error ->
                     post {
-                        if (systemAudio === input) {
+                        if (streamAudio === input) {
                             stopPublication(true)
                             report(error)
                         }
@@ -712,8 +772,8 @@ internal class ScreenShareController(private val context: Context, private val b
                 })
                 .createAudioDeviceModule()
             audioDevice = adm
-            // The microphone belongs exclusively to Ts3AudioEngine. Feed external PCM
-            // into the separate WebRTC pipeline even when a receiving peer already exists.
+            // Always use explicit external PCM; hardware mic capture never starts
+            // implicitly when a peer is created.
             adm.setAudioRecordEnabled(false)
             adm.setMicrophoneMute(true)
             factory = PeerConnectionFactory.builder()

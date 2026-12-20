@@ -1819,6 +1819,11 @@ class Ts3jBackend(
     fun setAudioInputSettings(mode: AudioInputMode, threshold: Float): Result<Unit> =
         audioEngine.setAudioInputSettings(mode, threshold)
 
+    fun audioProcessingSettings(): AudioProcessingSettings = audioEngine.audioProcessingSettings()
+
+    fun setAudioProcessingSettings(value: AudioProcessingSettings) =
+        audioEngine.setAudioProcessingSettings(value)
+
     fun startAlwaysOn(): Result<Unit> = audioEngine.startAlwaysOn()
 
     fun stopAlwaysOn() { audioEngine.stopAlwaysOn() }
@@ -1832,14 +1837,42 @@ class Ts3jBackend(
         settingsStore.setCollapsedChannels(serverKey, channelIds)
     }
 
+    // The lease and normal mute changes share the connection lock. No PTT or
+    // voice-activation capture may restart while the stream owns the mic.
+    internal class StreamMicrophoneLease(val wasMuted: Boolean)
+    @Volatile private var streamMicrophoneLease: StreamMicrophoneLease? = null
+
+    internal fun isStreamMicrophoneReserved(): Boolean = streamMicrophoneLease != null
+
+    @Synchronized
+    internal fun acquireStreamMicrophone(socket: Any): StreamMicrophoneLease {
+        check(screenShareSocket() === socket) { "TeamSpeak session has changed" }
+        check(streamMicrophoneLease == null) { "A stream already owns the microphone" }
+        val lease = StreamMicrophoneLease(audioEngine.isInputMuted())
+        setInputMuted(true).getOrThrow()
+        if (!audioEngine.awaitMicrophoneRelease()) {
+            if (!lease.wasMuted) setInputMuted(false)
+            error("Voice microphone has not been released")
+        }
+        streamMicrophoneLease = lease
+        return lease
+    }
+
+    @Synchronized
+    internal fun releaseStreamMicrophone(lease: StreamMicrophoneLease): Result<Boolean> {
+        if (streamMicrophoneLease !== lease) return Result.success(audioEngine.isInputMuted())
+        streamMicrophoneLease = null
+        return setInputMuted(lease.wasMuted)
+    }
+
     /**
-     * Set manual TeamSpeak microphone mute.
-     *
-     * Local AudioRecord state and the server-visible client_input_muted property
-     * are treated as one transaction. If the server update fails, local state is
-     * rolled back so the UI cannot get stuck in a false Muted/Unmuted state.
+     * Keep local capture and server-visible mute transactional. If the server
+     * rejects the change, restore the previously confirmed state.
      */
+    @Synchronized
     fun setInputMuted(muted: Boolean): Result<Boolean> {
+        if (!muted && streamMicrophoneLease != null)
+            return Result.failure(IllegalStateException(appContext.getString(R.string.stream_mic_locked)))
         val previous = audioEngine.isInputMuted()
 
         if (previous == muted) {
@@ -1885,6 +1918,7 @@ class Ts3jBackend(
         }
     }
 
+    @Synchronized
     fun toggleInputMuted(): Result<Boolean> =
         setInputMuted(!audioEngine.isInputMuted())
 
@@ -1904,12 +1938,8 @@ class Ts3jBackend(
     fun preferredOutputDeviceId(): Int? =
         audioEngine.preferredOutputDeviceId()
 
-    fun setPreferredInputDevice(id: Int?) {
-        audioEngine.setPreferredInputDevice(id)
-    }
-
-    fun setPreferredOutputDevice(id: Int?): Result<Unit> =
-        audioEngine.setPreferredOutputDevice(id)
+    fun setPreferredAudioDevices(inputId: Int?, outputId: Int?, changeInput: Boolean, changeOutput: Boolean): Result<Unit> =
+        audioEngine.setPreferredDevices(inputId, outputId, changeInput, changeOutput)
 
     fun monitoringIntervalMinutes(): Int =
         settingsStore.monitoringIntervalMinutes()

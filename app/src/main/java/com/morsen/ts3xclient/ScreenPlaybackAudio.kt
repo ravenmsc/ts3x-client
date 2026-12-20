@@ -6,6 +6,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.os.Build
 import androidx.annotation.RequiresApi
@@ -15,6 +16,12 @@ import java.nio.ByteBuffer
 import java.util.concurrent.locks.LockSupport
 import kotlin.math.min
 
+internal interface StreamPcmCapture : AutoCloseable {
+    fun read(destination: ByteBuffer): Int
+
+    companion object { const val SAMPLE_RATE = 48_000 }
+}
+
 /**
  * Captures only permitted media/game playback in the user's profile.
  * The same MediaProjection instance as the video is used; no second consent token,
@@ -23,7 +30,7 @@ import kotlin.math.min
 @RequiresApi(Build.VERSION_CODES.Q)
 internal class ScreenPlaybackAudio @RequiresPermission(Manifest.permission.RECORD_AUDIO) constructor(
     context: Context, projection: MediaProjection
-) : AutoCloseable {
+) : StreamPcmCapture {
     private val lock = Any()
     private var recorder: AudioRecord? = null
 
@@ -56,7 +63,7 @@ internal class ScreenPlaybackAudio @RequiresPermission(Manifest.permission.RECOR
     }
 
     // Nonblocking so stopping a stream cannot deadlock on the WebRTC record callback.
-    fun read(destination: ByteBuffer): Int = synchronized(lock) {
+    override fun read(destination: ByteBuffer): Int = synchronized(lock) {
         recorder?.read(destination, destination.capacity(), AudioRecord.READ_NON_BLOCKING) ?: 0
     }
 
@@ -70,21 +77,62 @@ internal class ScreenPlaybackAudio @RequiresPermission(Manifest.permission.RECOR
     }
 
     companion object {
-        const val SAMPLE_RATE = 48_000
+        const val SAMPLE_RATE = StreamPcmCapture.SAMPLE_RATE
+    }
+}
+
+/** The channel recorder has already been muted and released before opening this mic. */
+internal class StreamMicrophoneAudio @RequiresPermission(Manifest.permission.RECORD_AUDIO) constructor() : StreamPcmCapture {
+    private val lock = Any()
+    private var recorder: AudioRecord? = null
+
+    init {
+        val rate = StreamPcmCapture.SAMPLE_RATE
+        val minimum = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        check(minimum > 0) { "Microphone capture format is unavailable" }
+        val record = AudioRecord.Builder()
+            .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(rate)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setChannelMask(AudioFormat.CHANNEL_IN_MONO).build())
+            .setBufferSizeInBytes(maxOf(minimum * 2, rate / 10 * 2))
+            .build()
+        try {
+            check(record.state == AudioRecord.STATE_INITIALIZED) { "Cannot initialize stream microphone" }
+            record.startRecording()
+            check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Cannot start stream microphone" }
+            recorder = record
+        } catch (error: Throwable) {
+            runCatching { record.release() }
+            throw error
+        }
+    }
+
+    override fun read(destination: ByteBuffer): Int = synchronized(lock) {
+        recorder?.read(destination, destination.capacity(), AudioRecord.READ_NON_BLOCKING) ?: 0
+    }
+
+    override fun close() = synchronized(lock) {
+        recorder?.let {
+            recorder = null
+            runCatching { it.stop() }
+            runCatching { it.release() }
+        }
+        Unit
     }
 }
 
 /**
  * WebRTC's external PCM callback runs without a hardware mic. Pace its 10 ms
  * frames explicitly since there is no blocking microphone read to do so.
- * Missing or short playback frames are padded with silence, never microphone data.
+ * Missing or short frames are padded with silence; only the explicitly selected source is read.
  */
 internal class ScreenAudioInput(
-    private val capture: () -> ScreenPlaybackAudio?,
-    private val onFailure: (ScreenPlaybackAudio, Throwable) -> Unit
+    private val capture: () -> StreamPcmCapture?,
+    private val onFailure: (StreamPcmCapture, Throwable) -> Unit
 ) : JavaAudioDeviceModule.AudioBufferCallback {
     private var nextFrameAt = 0L
-    private var failedCapture: ScreenPlaybackAudio? = null
+    private var failedCapture: StreamPcmCapture? = null
 
     override fun onBuffer(buffer: ByteBuffer, audioFormat: Int, channelCount: Int,
                           sampleRate: Int, bytesRead: Int, captureTimeNs: Long): Long {
@@ -103,15 +151,15 @@ internal class ScreenAudioInput(
 
         buffer.clear()
         var copied = 0
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        run {
             val input = capture()
             if (input !== failedCapture) failedCapture = null
             if (input != null && input !== failedCapture) {
                 try {
                     check(audioFormat == AudioFormat.ENCODING_PCM_16BIT && channelCount == 1 &&
-                        sampleRate == ScreenPlaybackAudio.SAMPLE_RATE) { "Unexpected WebRTC audio format" }
+                        sampleRate == StreamPcmCapture.SAMPLE_RATE) { "Unexpected WebRTC audio format" }
                     val count = input.read(buffer)
-                    check(count >= 0) { "Playback capture failed ($count)" }
+                    check(count >= 0) { "Stream audio capture failed ($count)" }
                     copied = min(count, length)
                 } catch (error: Exception) {
                     failedCapture = input
