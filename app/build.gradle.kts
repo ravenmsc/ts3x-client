@@ -14,12 +14,28 @@ android {
         applicationId = "com.morsen.ts3xclient"
         minSdk = 26
         targetSdk = 35
-        versionCode = 542
-        versionName = "0.10.2"
+        versionCode = 560
+        versionName = "0.12.0"
+    }
+
+    buildTypes {
+        getByName("debug") {
+            // Keep development builds installed alongside the production app.
+            applicationIdSuffix = ".beta"
+            versionNameSuffix = "-beta"
+        }
+    }
+
+    packaging {
+        resources {
+            // Java module/OSGi metadata is not used by Android; both updated JARs include it.
+            excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+        }
     }
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {
@@ -49,6 +65,9 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.plasmoverse:concentus:1.0.0")
+    implementation("io.github.webrtc-sdk:android:150.7871.01")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    testImplementation("junit:junit:4.13.2")
 
     // Pinned upstream source plus the receive-counter/retransmission fix.
     // Use the same transport in the APK and protocol integration tests.

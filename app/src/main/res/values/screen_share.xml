@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="screen_share_same_channel">Join the publisher’s channel to watch this stream.</string>
+    <string name="screen_share">Share screen</string>
+    <string name="screen_share_stop">Stop sharing</string>
+    <string name="screen_share_watch">Watch stream</string>
+    <string name="screen_sharing_active">Screen sharing is active</string>
+    <string name="screen_sharing_notification">Your screen is visible to viewers in your channel. Tap Stop sharing to end the broadcast.</string>
+    <string name="screen_share_unsupported">This server does not support TS6 P2P streaming (STREAM_P2P).</string>
+    <string name="screen_share_connecting">Connecting to stream…</string>
+    <string name="screen_share_close">Close stream</string>
+    <string name="screen_share_error">Screen sharing</string>
+    <string name="screen_share_viewers">Viewers: %1$d</string>
+    <string name="screen_share_viewers_unknown">Viewer count unavailable</string>
+    <string name="screen_share_setup">Stream settings</string>
+    <string name="screen_share_start">Start sharing</string>
+    <string name="screen_share_system_audio">Share system audio</string>
+    <string name="screen_share_audio_hint">Includes permitted media and game audio from other apps, even with single-app video sharing. Voice chat and the microphone remain separate.</string>
+    <string name="screen_share_audio_unavailable">System audio capture requires Android 10 or later.</string>
+    <string name="screen_share_quality_hint">Bitrates and frame rate are maximums per viewer. Actual quality depends on the device and connection.</string>
+    <string name="stream_camera">Camera</string>
+    <string name="stream_screen">Screen</string>
+    <string name="stream_front_camera">Front</string>
+    <string name="stream_rear_camera">Rear</string>
+    <string name="stream_quality">Quality preset</string>
+    <string name="stream_microphone">Microphone audio</string>
+    <string name="stream_microphone_hint">Mutes your microphone in the voice channel while broadcasting. Your previous mute state will be restored when the stream ends.</string>
+    <string name="stream_application">Application</string>
+    <string name="stream_full_screen">Entire screen</string>
+    <string name="stream_capture_area">Capture area</string>
+    <string name="stream_app_picker_hint">Choose a single app in the Android capture dialog.</string>
+    <string name="stream_app_unavailable">Single-app video capture requires Android 14 or later.</string>
+    <string name="stream_permissions">Allow the required camera or audio permissions, or choose a different stream configuration.</string>
+    <string name="stream_camera_unavailable">The selected camera is unavailable.</string>
+    <string name="stream_camera_active">Camera streaming is active</string>
+    <string name="stream_camera_notification">Your camera is visible to viewers in your channel. Tap Stop sharing to end the broadcast.</string>
+    <string name="stream_mic_locked">The microphone is reserved for your camera stream. Stop sharing to unmute voice chat.</string>
+    <string name="stream_preset_audio_rate">%1$d kbps</string>
+</resources>

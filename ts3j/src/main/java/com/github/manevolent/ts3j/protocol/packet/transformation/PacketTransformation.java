@@ -20,12 +20,22 @@ public class PacketTransformation {
     private final byte[] ivStruct;
     private final byte[] fakeMac;
 
-    private final EAXBlockCipher cipher;
+    private final EAXBlockCipher encryptionCipher;
+    private final EAXBlockCipher decryptionCipher;
 
     public PacketTransformation(byte[] ivStruct, byte[] fakeMac) {
         this.ivStruct = ivStruct;
-        this.cipher = new EAXBlockCipher(new AESEngine());
+        this.encryptionCipher = newCipher();
+        this.decryptionCipher = newCipher();
         this.fakeMac = fakeMac;
+    }
+
+    protected static EAXBlockCipher newCipher() {
+        return new EAXBlockCipher(new AESEngine());
+    }
+
+    protected EAXBlockCipher encryptionCipher() {
+        return encryptionCipher;
     }
 
     public byte[] getFakeMac() {
@@ -89,6 +99,7 @@ public class PacketTransformation {
         byte[] result;
         int len;
 
+        EAXBlockCipher cipher = encryptionCipher();
         synchronized (cipher) {
             cipher.init(true, cipherParameters);
 
@@ -137,6 +148,7 @@ public class PacketTransformation {
         byte[] result;
         int len;
 
+        EAXBlockCipher cipher = decryptionCipher;
         synchronized (cipher) {
             cipher.init(false, cipherParameters);
             result = new byte[cipher.getOutputSize(dataLen + MAC_LEN)];

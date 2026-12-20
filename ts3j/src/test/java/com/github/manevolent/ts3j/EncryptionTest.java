@@ -55,4 +55,33 @@ public class EncryptionTest extends TestCase {
         transformation.decrypt(header, ByteBuffer.wrap(packetBytes), packet.getBody().getSize());
     }
 
+
+    public void testBootstrapAndSessionCipherLifecycle() throws Exception {
+        PacketTransformation bootstrap = new com.github.manevolent.ts3j.protocol.packet.transformation.InitPacketTransformation();
+        PacketTransformation receiver = new com.github.manevolent.ts3j.protocol.packet.transformation.InitPacketTransformation();
+        for (int id = 0; id < 3; id++) {
+            ClientPacketHeader header = new ClientPacketHeader();
+            header.setType(PacketBodyType.COMMAND);
+            header.setPacketId(id);
+            Packet packet = new Packet(ProtocolRole.CLIENT, header);
+            String command = "notifytest value=" + id;
+            packet.setBody(new PacketBody2Command(ProtocolRole.CLIENT, command));
+            ByteBuffer wire = bootstrap.encrypt(packet);
+            assertEquals(command, new String(receiver.decrypt(header, wire, packet.getBody().getSize()),
+                    java.nio.charset.StandardCharsets.UTF_8));
+        }
+        PacketTransformation secure = new PacketTransformation(new byte[20], new byte[8]);
+        ClientPacketHeader header = new ClientPacketHeader();
+        header.setType(PacketBodyType.COMMAND);
+        header.setPacketId(1);
+        Packet packet = new Packet(ProtocolRole.CLIENT, header);
+        packet.setBody(new PacketBody2Command(ProtocolRole.CLIENT, "notifytest value=1"));
+        secure.encrypt(packet);
+        try {
+            secure.encrypt(packet);
+            fail("Session cipher accepted a repeated key/nonce");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("nonce"));
+        }
+    }
 }

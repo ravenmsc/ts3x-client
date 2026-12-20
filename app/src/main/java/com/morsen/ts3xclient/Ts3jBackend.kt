@@ -70,7 +70,8 @@ data class BackendClient(
     val channelGroupId: Long = 0L,
     val databaseId: Long = 0L,
     val isAway: Boolean = false,
-    val awayMessage: String = ""
+    val awayMessage: String = "",
+    val isStreaming: Boolean = false
 )
 
 data class BackendClientEvent(
@@ -124,6 +125,19 @@ class Ts3jBackend(
     private val metadataOnly: Boolean = false
 ) {
     private val appContext = context.applicationContext
+    private val screenSharingDelegate = lazy { ScreenShareController(appContext, this) }
+    internal val screenSharing: ScreenShareController get() = screenSharingDelegate.value
+
+    internal fun screenShareSocket(): Any? = socketRef.get().takeIf { connected }
+    internal fun screenShareClient(id: Int): BackendClient? = clientCache[id]
+    internal fun screenShareClients(): List<BackendClient> = clientCache.values.toList()
+    internal fun executeStreamCommand(socket: Any,
+        command: com.morsen.ts3xclient.protocol.TeamSpeakStreams.Command): Map<String, String> {
+        check(screenShareSocket() === socket) { "TeamSpeak session has changed" }
+        val reply = executeParameterizedCommand(socket, command.name, command.parameters, emptySet())
+        check(screenShareSocket() === socket) { "TeamSpeak session has changed" }
+        return reply.mapValues { (_, value) -> unwrapCommandScalar(value).toString() }
+    }
     private val diagnosticReady = ConnectionDiagnostics.initialize(appContext)
     private val sessionTasks = TeamSpeakSessionTasks()
     private data class RawEventAccessors(val map: java.lang.reflect.Method?, val getters: List<java.lang.reflect.Method>)
@@ -675,6 +689,7 @@ class Ts3jBackend(
     @Synchronized
     fun disconnect(): Result<Unit> {
         sessionTasks.stop()
+        if (screenSharingDelegate.isInitialized()) screenSharing.connectionEnded()
         ConnectionDiagnostics.event("session.disconnect.request", "connected=$connected transport=${socketTransportState()}")
         connected = false
         fileTransfersRef.getAndSet(null)?.close()
@@ -1581,6 +1596,7 @@ class Ts3jBackend(
                 }
 
                 currentChannelId = channelId
+                if (screenSharingDelegate.isInitialized()) screenSharing.participantsChanged()
 
                 if (ownClientId >= 0) {
                     clientCache.computeIfPresent(
@@ -1803,6 +1819,11 @@ class Ts3jBackend(
     fun setAudioInputSettings(mode: AudioInputMode, threshold: Float): Result<Unit> =
         audioEngine.setAudioInputSettings(mode, threshold)
 
+    fun audioProcessingSettings(): AudioProcessingSettings = audioEngine.audioProcessingSettings()
+
+    fun setAudioProcessingSettings(value: AudioProcessingSettings) =
+        audioEngine.setAudioProcessingSettings(value)
+
     fun startAlwaysOn(): Result<Unit> = audioEngine.startAlwaysOn()
 
     fun stopAlwaysOn() { audioEngine.stopAlwaysOn() }
@@ -1816,14 +1837,42 @@ class Ts3jBackend(
         settingsStore.setCollapsedChannels(serverKey, channelIds)
     }
 
+    // The lease and normal mute changes share the connection lock. No PTT or
+    // voice-activation capture may restart while the stream owns the mic.
+    internal class StreamMicrophoneLease(val wasMuted: Boolean)
+    @Volatile private var streamMicrophoneLease: StreamMicrophoneLease? = null
+
+    internal fun isStreamMicrophoneReserved(): Boolean = streamMicrophoneLease != null
+
+    @Synchronized
+    internal fun acquireStreamMicrophone(socket: Any): StreamMicrophoneLease {
+        check(screenShareSocket() === socket) { "TeamSpeak session has changed" }
+        check(streamMicrophoneLease == null) { "A stream already owns the microphone" }
+        val lease = StreamMicrophoneLease(audioEngine.isInputMuted())
+        setInputMuted(true).getOrThrow()
+        if (!audioEngine.awaitMicrophoneRelease()) {
+            if (!lease.wasMuted) setInputMuted(false)
+            error("Voice microphone has not been released")
+        }
+        streamMicrophoneLease = lease
+        return lease
+    }
+
+    @Synchronized
+    internal fun releaseStreamMicrophone(lease: StreamMicrophoneLease): Result<Boolean> {
+        if (streamMicrophoneLease !== lease) return Result.success(audioEngine.isInputMuted())
+        streamMicrophoneLease = null
+        return setInputMuted(lease.wasMuted)
+    }
+
     /**
-     * Set manual TeamSpeak microphone mute.
-     *
-     * Local AudioRecord state and the server-visible client_input_muted property
-     * are treated as one transaction. If the server update fails, local state is
-     * rolled back so the UI cannot get stuck in a false Muted/Unmuted state.
+     * Keep local capture and server-visible mute transactional. If the server
+     * rejects the change, restore the previously confirmed state.
      */
+    @Synchronized
     fun setInputMuted(muted: Boolean): Result<Boolean> {
+        if (!muted && streamMicrophoneLease != null)
+            return Result.failure(IllegalStateException(appContext.getString(R.string.stream_mic_locked)))
         val previous = audioEngine.isInputMuted()
 
         if (previous == muted) {
@@ -1869,6 +1918,7 @@ class Ts3jBackend(
         }
     }
 
+    @Synchronized
     fun toggleInputMuted(): Result<Boolean> =
         setInputMuted(!audioEngine.isInputMuted())
 
@@ -1888,12 +1938,8 @@ class Ts3jBackend(
     fun preferredOutputDeviceId(): Int? =
         audioEngine.preferredOutputDeviceId()
 
-    fun setPreferredInputDevice(id: Int?) {
-        audioEngine.setPreferredInputDevice(id)
-    }
-
-    fun setPreferredOutputDevice(id: Int?): Result<Unit> =
-        audioEngine.setPreferredOutputDevice(id)
+    fun setPreferredAudioDevices(inputId: Int?, outputId: Int?, changeInput: Boolean, changeOutput: Boolean): Result<Unit> =
+        audioEngine.setPreferredDevices(inputId, outputId, changeInput, changeOutput)
 
     fun monitoringIntervalMinutes(): Int =
         settingsStore.monitoringIntervalMinutes()
@@ -2624,7 +2670,9 @@ class Ts3jBackend(
 
         val parameterClass =
             Class.forName(
-                "com.github.manevolent.ts3j.command.parameter.CommandSingleParameter"
+                if (commandName in setOf("setupstream", "respondjoinstreamrequest", "streamsignaling"))
+                    "com.github.manevolent.ts3j.command.parameter.CommandExactParameter"
+                else "com.github.manevolent.ts3j.command.parameter.CommandSingleParameter"
             )
 
         val constructor =
@@ -3470,7 +3518,7 @@ class Ts3jBackend(
                 else -> {
                     if (socketRef.get() === socket && !args.isNullOrEmpty() && args[0] != null) {
                         runCatching {
-                            handleEvent(method.name, args[0])
+                            handleEvent(method.name, args[0], socket)
                         }.onFailure {
                             recordEvent(
                                 "${method.name}: handler warning: ${rootMessage(it)}"
@@ -3485,7 +3533,7 @@ class Ts3jBackend(
         addListener.invoke(socket, listener)
     }
 
-    private fun handleEvent(callbackName: String, event: Any) {
+    private fun handleEvent(callbackName: String, event: Any, originSocket: Any) {
         val raw = readRawMap(event)
         val eventTypes =
             "${callbackName.lowercase()} ${event.javaClass.simpleName.lowercase()}"
@@ -3499,6 +3547,14 @@ class Ts3jBackend(
                 ?.trim()
                 ?.lowercase()
         val combined = "$eventTypes ${protocolCommand.orEmpty()}"
+        if (protocolCommand != null && (protocolCommand.startsWith("notifystream") ||
+                protocolCommand == "notifyjoinstreamrequest" || protocolCommand == "notifyrespondjoinstreamrequest")) {
+            if (screenSharingDelegate.isInitialized()) {
+                screenSharing.onNotification(originSocket, protocolCommand,
+                    raw.mapValues { (_, value) -> unwrapCommandScalar(value).toString() })
+            }
+            return
+        }
         if (protocolCommand == "notifyclientuidfromclid" || protocolCommand == "notifyclientdbidfromuid") {
             clientLookupRef.get()?.onNotification(protocolCommand, raw)
             return
@@ -3604,6 +3660,7 @@ class Ts3jBackend(
             callbackName.equals("onDisconnected", ignoreCase = true) -> {
                 sessionTasks.stop()
                 connected = false
+                if (screenSharingDelegate.isInitialized()) screenSharing.connectionEnded()
                 fileTransfersRef.getAndSet(null)?.close()
                 clientLookupRef.getAndSet(null)?.close()
                 currentChannelId = null
@@ -3611,7 +3668,13 @@ class Ts3jBackend(
                 disconnectNotice.countDown()
             }
 
-            "client" in combined -> processClientEvent(combined, raw)
+            "client" in combined -> {
+                processClientEvent(combined, raw)
+                if (screenSharingDelegate.isInitialized() && ("clientmov" in combined ||
+                        "clientleft" in combined || raw.containsKey("client_is_streaming"))) {
+                    screenSharing.participantsChanged()
+                }
+            }
             "channel" in combined -> processChannelEvent(combined, raw)
         }
     }
@@ -5429,6 +5492,7 @@ class Ts3jBackend(
             "transportIdleMs=${socketRef.get()?.let { invokeNoArgNumber(it, "getLastResponseAgeMillis") }}")
         ConnectionDiagnostics.network(appContext, "disconnect")
         connected = false
+        if (screenSharingDelegate.isInitialized()) screenSharing.connectionEnded()
         fileTransfersRef.getAndSet(null)?.close()
         clientLookupRef.getAndSet(null)?.close()
         status = reason
@@ -6216,7 +6280,9 @@ class Ts3jBackend(
             channelGroupId = channelGroupId,
             databaseId = databaseId,
             isAway = isAway,
-            awayMessage = awayMessage
+            awayMessage = awayMessage,
+            isStreaming = booleanProperty(p, "client_is_streaming", "getclientisstreaming")
+                ?: previous?.isStreaming ?: false
         )
 
         clientCache[id] = updatedClient

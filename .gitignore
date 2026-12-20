@@ -1,5 +1,6 @@
 # Gradle files
 .gradle/
+.kotlin/
 build/
 
 # Local configuration files
@@ -10,20 +11,12 @@ local.properties
 *.iml
 *.iws
 *.ipr
+captures/
 
-# Android Studio cache
-.idea/caches/
-.idea/libraries/
-.idea/modules.xml
-.idea/workspace.xml
-.idea/gradle.xml
-.idea/usage.statistics.xml
-.idea/dictionaries/
-.idea/httpRequests/
-
-# Keystore files
+# Keystore and signing configuration files
 *.jks
 *.keystore
+keystore.properties
 
 # Log files
 *.log
@@ -32,26 +25,23 @@ local.properties
 .DS_Store
 Thumbs.db
 
-# Build directories
+# Exported Android builds
 app/debug/
 app/release/
-app/build/
-*/build/
-**/build/
-
-# Proguard configuration files
-proguard-rules.pro
-
-# Miscellaneous
 *.apk
+*.aab
 *.ap_
+
+# Compiled files and memory dumps
 *.dex
 *.class
-.kotlin/
 *.hprof
+
+# Python
 __pycache__/
 *.py[cod]
 
 # Android NDK
 ndkBuild/
-local.properties
+.cxx/
+.externalNativeBuild/

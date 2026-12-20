@@ -9,6 +9,11 @@ import android.util.Log
 import android.util.Base64
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.media.AudioManager
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.os.Build
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -36,6 +41,26 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Lock
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -51,6 +76,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
@@ -308,10 +334,16 @@ private object ChannelBannerPrefetcher {
 private val DarkGreen = Color(0xFF071B12)
 private val GreenSurface = Color(0xFF0E2A1D)
 private val GreenSurface2 = Color(0xFF153828)
+private val MemberSurfaceStart = Color(0xFF21483A)
+private val MemberSurfaceEnd = Color(0xFF19382D)
 private val GreenAccent = Color(0xFF45C486)
 private val GreenAccentSoft = Color(0xFF1D5B3E)
 private val TextPrimary = Color(0xFFE7F5ED)
 private val TextSecondary = Color(0xFFA8C8B8)
+private val DockSurface = Color(0xFF202127)
+private val DockControlSurface = Color(0xFF36383F)
+private val DockText = Color(0xFFF3F4F5)
+private val DockIcon = Color(0xFFBBC0C9)
 
 private const val InviteScheme = "ts3x"
 private const val InviteHost = "server"
@@ -822,6 +854,11 @@ private data class OpenChatConversation(
 fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val backend = remember { VoiceSession.backend(context) }
+    val screenSharing = remember(backend) { backend.screenSharing }
+    val screenState by screenSharing.state.collectAsState()
+    val streamsByPublisher = remember(screenState.streams) {
+        screenState.streams.filter { it.mode == 1 }.groupBy { it.publisher }.mapValues { it.value.first() }
+    }
     val profileStore = remember { ServerProfileStore(context) }
     val scope = rememberCoroutineScope()
     var openChatConversation by remember { mutableStateOf<OpenChatConversation?>(null) }
@@ -858,9 +895,28 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
     var serverEditorOpen by remember { mutableStateOf(false) }
     // This is a user-action event, not a dialog to restore on the next app launch.
     var monitoringBackgroundPrompt by remember { mutableStateOf(false) }
-    var inviteLinkDialogOpen by remember { mutableStateOf(false) }
-    var inviteLinkText by remember { mutableStateOf("") }
+    var inviteLinkDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var inviteLinkText by rememberSaveable { mutableStateOf("") }
     var inviteLinkError by remember { mutableStateOf<String?>(null) }
+    var sharingInvite by remember { mutableStateOf<SavedServerProfile?>(null) }
+    var inviteResolving by remember { mutableStateOf(false) }
+    var availableRelease by remember { mutableStateOf<AvailableRelease?>(null) }
+    var previewUpdate by remember { mutableStateOf(false) }
+    val displayedRelease = if (previewUpdate) AvailableRelease.preview() else availableRelease
+    val scanInvalidMessage = stringResource(R.string.invite_qr_invalid)
+    val scanPrompt = stringResource(R.string.invite_scan_prompt)
+    val resolveError = stringResource(R.string.invite_resolve_failed)
+    val importError = stringResource(R.string.invite_import_failed)
+    val qrScanner = rememberLauncherForActivityResult(ScanContract()) { result ->
+        result.contents?.let { content ->
+            if (content.length in 1..8192) {
+                inviteLinkText = content
+                inviteLinkError = null
+            } else inviteLinkError = scanInvalidMessage
+        }
+    }
+    LaunchedEffect(Unit) { availableRelease = ReleaseUpdates.check(context) }
+
     var deleteServer by remember { mutableStateOf<SavedServerProfile?>(null) }
     var currentProfileId by remember { mutableStateOf<String?>(null) }
     var serverIconGeneration by remember { mutableIntStateOf(0) }
@@ -936,11 +992,12 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
             ) {
                 backend.startAlwaysOn()
             } else {
-                backend.startPushToTalk()
+                // The original hold ended while the permission dialog was visible.
+                // A permission grant must never start an unattended PTT session.
+                Result.success(Unit)
             }
 
-            pttPressed =
-                backend.audioInputMode() == AudioInputMode.PTT && result.isSuccess
+            pttPressed = false
 
             status = if (result.isSuccess) "Connected"
             else result.exceptionOrNull()?.message ?: "Could not start microphone"
@@ -1832,6 +1889,8 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
 
             status = if (result.isSuccess) {
                 if (result.getOrThrow()) "Microphone muted" else "Connected"
+            } else if (backend.isStreamMicrophoneReserved()) {
+                context.getString(R.string.stream_mic_locked)
             } else {
                 "Could not change microphone state"
             }
@@ -1841,7 +1900,8 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
     fun beginPtt() {
         if (backend.audioInputMode() != AudioInputMode.PTT) return
         if (backend.isInputMuted()) {
-            status = "Microphone is muted"
+            status = if (backend.isStreamMicrophoneReserved()) context.getString(R.string.stream_mic_locked)
+                else "Microphone is muted"
             return
         }
 
@@ -2043,6 +2103,7 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
     }
 
 
+    val channelListState = key(connected, currentProfileId) { rememberLazyListState() }
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = GreenAccent,
@@ -2056,10 +2117,23 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
             secondary = Color(0xFF84D6AC)
         )
     ) {
-        Scaffold(
+        val screenShareAction = rememberScreenShareAction(screenSharing, screenState)
+        val audioControls: @Composable () -> Unit = {
+            LiveAudioDock(
+                backend = backend, mode = audioInputMode, pttPressed = pttPressed,
+                threshold = audioThreshold, nickname = nickname, ownAvatarPath = backend.savedAvatarPath(),
+                screenShareActive = screenState.publishing || screenState.starting,
+                screenShareSupported = screenState.supported, onScreenShare = screenShareAction,
+                onOpenSettings = { settingsGeneration++; showSettings = true },
+                onToggleMute = ::toggleMicrophoneMute, onPttPress = ::beginPtt, onPttRelease = ::endPtt
+            )
+        }
+        if (screenState.watching != null) {
+            ScreenShareViewer(screenSharing, screenState, controls = audioControls)
+        } else Scaffold(
             containerColor = DarkGreen,
             topBar = {
-                TopAppBar(
+                if (!connected) TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = GreenSurface,
                         titleContentColor = TextPrimary
@@ -2072,7 +2146,7 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                                 painter = painterResource(
                                     id = R.drawable.ts3x_app_icon
                                 ),
-                                contentDescription = "TS3X Client",
+                                contentDescription = stringResource(R.string.app_name),
                                 modifier = Modifier
                                     .size(34.dp)
                                     .clip(RoundedCornerShape(8.dp)),
@@ -2080,7 +2154,7 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                             )
                             Spacer(Modifier.width(9.dp))
                             Text(
-                                "TS3X Client",
+                                stringResource(R.string.app_name),
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -2104,22 +2178,26 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                 )
             },
             bottomBar = {
-                if (connected) {
-                    LiveAudioDock(
-                        backend = backend,
-                        mode = audioInputMode,
-                        pttPressed = pttPressed,
-                        threshold = audioThreshold,
-                        nickname = nickname,
-                        ownAvatarPath = backend.savedAvatarPath(),
-                        onOpenSettings = {
-                            settingsGeneration++
-                            showSettings = true
-                        },
-                        onToggleMute = ::toggleMicrophoneMute,
-                        onPttPress = ::beginPtt,
-                        onPttRelease = ::endPtt
-                    )
+                if (!connected) {
+                    AnimatedVisibility(
+                        visible = displayedRelease != null,
+                        enter = slideInVertically { it },
+                        exit = slideOutVertically { it }
+                    ) {
+                        // Keep the last release in the exiting animation.
+                        var renderedRelease by remember { mutableStateOf(displayedRelease) }
+                        SideEffect { displayedRelease?.let { renderedRelease = it } }
+                        (displayedRelease ?: renderedRelease)?.let { release ->
+                            ReleaseUpdatePanel(release) {
+                                if (release.isPreview) {
+                                    previewUpdate = false
+                                } else {
+                                    ReleaseUpdates.dismiss(context, release)
+                                    availableRelease = null
+                                }
+                            }
+                        }
+                    }
                 }
             }
         ) { padding ->
@@ -2130,73 +2208,53 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                         .fillMaxSize()
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            FittedControlLabel(
-                                R.string.ui_053,
-                                modifier = Modifier.fillMaxWidth(),
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                textAlign = TextAlign.Start,
-                                minFontSize = 10.sp
-                            )
-                            Text(
-                                stringResource(R.string.ui_client_nickname, backend.savedNickname()),
-                                color = TextSecondary,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(stringResource(R.string.ui_053),
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.ui_client_nickname, backend.savedNickname()),
+                                color = TextSecondary, style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
                                 onClick = {
                                     inviteLinkText = ""
                                     inviteLinkError = null
                                     inviteLinkDialogOpen = true
-                                }
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 50.dp),
+                                shape = RoundedCornerShape(16.dp)
                             ) {
+                                Icon(Icons.Filled.Link, null, Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
                                 FittedControlLabel(R.string.ui_028)
                             }
-
                             Button(
-                                onClick = {
-                                    editingServer = null
-                                    serverEditorOpen = true
-                                }
+                                onClick = { editingServer = null; serverEditorOpen = true },
+                                modifier = Modifier.weight(1f).heightIn(min = 50.dp),
+                                shape = RoundedCornerShape(16.dp)
                             ) {
-                                FittedControlLabel(R.string.ui_001)
+                                Icon(Icons.Filled.Add, null, Modifier.size(20.dp))
+                                Spacer(Modifier.width(6.dp))
+                                FittedControlLabel(R.string.home_add_server)
                             }
                         }
                     }
-
-                    Spacer(Modifier.height(10.dp))
-
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = GreenSurface2
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            stringResource(R.string.ui_monitoring_explanation),
-                            color = TextSecondary,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(10.dp)
-                        )
+                    Spacer(Modifier.height(18.dp))
+                    if (serverProfiles.any { it.monitorEnabled }) {
+                        Surface(color = GreenSurface2, shape = RoundedCornerShape(16.dp)) {
+                            Row(Modifier.fillMaxWidth().padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Info, null, tint = GreenAccent, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text(stringResource(R.string.ui_monitoring_explanation),
+                                    color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
                     }
-
-                    Spacer(Modifier.height(10.dp))
-
                     if (serverProfiles.isEmpty()) {
                         Box(
                             modifier = Modifier
@@ -2207,6 +2265,9 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
+                                Icon(Icons.Filled.Dns, null, tint = GreenAccent,
+                                    modifier = Modifier.size(52.dp).padding(8.dp))
+                                Spacer(Modifier.height(10.dp))
                                 Text(
                                     stringResource(R.string.ui_039),
                                     style = MaterialTheme.typography.titleLarge
@@ -2230,7 +2291,9 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                                 key = { it.id }
                             ) { profile ->
                                 SavedServerRow(
+                                    modifier = if (draggingServerId == null) Modifier.animateItem() else Modifier,
                                     profile = profile,
+                                    onShare = { sharingInvite = profile },
                                     dragging = draggingServerId == profile.id,
                                     dragOffsetPx = if (draggingServerId == profile.id) draggedDistance else 0f,
                                     onDragStart = { draggingServerId = profile.id; draggedDistance = 0f },
@@ -2306,15 +2369,30 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
 
                 }
             } else {
-                Column(
-                    Modifier
-                        .padding(padding)
-                        .fillMaxSize()
-                        .background(DarkGreen)
-                ) {
+                ServerChannelLayout(
+                    listState = channelListState,
+                    modifier = Modifier.padding(padding).consumeWindowInsets(padding).background(DarkGreen),
+                    audioDock = audioControls,
+                    header = {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            // The header is placed above the list and the selected-channel
+                            // panel. Paint the downward shadow outside its measured bounds
+                            // so it overlays the next element without reserving extra space.
+                            .drawWithContent {
+                                drawContent()
+                                val shadowHeight = 9.dp.toPx()
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(Color.Black.copy(alpha = .32f), Color.Transparent),
+                                        startY = size.height,
+                                        endY = size.height + shadowHeight
+                                    ),
+                                    topLeft = androidx.compose.ui.geometry.Offset(0f, size.height),
+                                    size = androidx.compose.ui.geometry.Size(size.width, shadowHeight)
+                                )
+                            }
                             .background(
                                 if (serverBarPressed) {
                                     GreenAccentSoft
@@ -2322,6 +2400,7 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                                     GreenSurface
                                 }
                             )
+                            .border(1.dp, TextSecondary.copy(alpha = .14f))
                             .pointerInput(
                                 host,
                                 port,
@@ -2342,7 +2421,7 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
 
                                     val longPressJob =
                                         scope.launch {
-                                            delay(3_000L)
+                                            delay(1_000L)
 
                                             lastServerInfoOpenedAt =
                                                 SystemClock.uptimeMillis()
@@ -2403,40 +2482,35 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                                 label =
                                     activeProfile?.displayName
                                         ?: backend.serverName()
-                                        ?: "$host:$port",
+                                        ?: stringResource(R.string.server_name_fallback),
                                 iconPath = activeIconPath,
                                 size = 42.dp
                             )
 
                             Spacer(Modifier.width(10.dp))
 
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    activeProfile?.displayName
-                                        ?: backend.serverName()
-                                        ?: "$host:$port",
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    "$host:$port",
-                                    color = TextSecondary,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            }
+                            Text(
+                                activeProfile?.displayName
+                                    ?: backend.serverName()
+                                    ?: stringResource(R.string.server_name_fallback),
+                                modifier = Modifier.weight(1f),
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
 
                             activeProfile?.let {
                                 profile ->
                                 IconButton(
                                     onClick = {
-                                        shareServerProfile(
-                                            context,
-                                            profile
-                                        )
+                                        sharingInvite = profile
                                     }
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Share,
-                                        contentDescription = "Share server"
+                                        contentDescription = "Share server",
+                                        tint = TextPrimary
                                     )
                                 }
                             }
@@ -2500,7 +2574,8 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                                             "Leaving"
                                         } else {
                                             "Disconnect"
-                                        }
+                                        },
+                                    tint = if (disconnecting) TextPrimary.copy(alpha = 0.38f) else TextPrimary
                                 )
                             }
                         }
@@ -2508,23 +2583,22 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
 
 
 
-                    val selected = channels.firstOrNull {
-                        it.id == selectedChannelId
+                    },
+                    selectedChannel = {
+                        val selected = channels.firstOrNull { it.id == selectedChannelId }
+                        if (selected != null) {
+                            ChannelDetailsCard(
+                                channel = selected,
+                                unreadCount = chatRevision.let { backend.unreadChatMessages(backend.channelChatKey(selected.id)) },
+                                onOpenChat = { openChannelChat(selected) }
+                            )
+                        }
                     }
-
-                    if (selected != null) {
-                        ChannelDetailsCard(
-                            channel = selected,
-                            unreadCount = chatRevision.let { backend.unreadChatMessages(backend.channelChatKey(selected.id)) },
-                            onOpenChat = { openChannelChat(selected) }
-                        )
-                    }
-
+                ) { listPadding ->
                     val rows = remember(channels, collapsedChannelIds) {
                         flattenChannels(channels, collapsedChannelIds)
                     }
                     val membersByChannel = remember(clients) { clients.groupBy { it.channelId } }
-                    val channelListState = rememberLazyListState()
                     LaunchedEffect(channelListState) {
                         snapshotFlow {
                             channelListState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
@@ -2532,7 +2606,11 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                             }.toSet()
                         }.collect { visibleAvatarClients.value = it }
                     }
-                    LazyColumn(Modifier.fillMaxSize(), state = channelListState) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        state = channelListState,
+                        contentPadding = listPadding
+                    ) {
                         rows.forEach { (channel, depth) ->
                             val members = membersByChannel[channel.id].orEmpty()
                             item(key = "channel:${channel.id}", contentType = "channel") {
@@ -2671,8 +2749,11 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                                 }
                             }
                             // Every occupant is an independently recycled item, including spacers.
-                            items(members, key = { "client:${it.id}" }, contentType = { "client" }) { client ->
+                            itemsIndexed(members, key = { _, item -> "client:${item.id}" }, contentType = { _, _ -> "client" }) { index, client ->
+                                val stream = streamsByPublisher[client.id]
                                 ChannelMemberRow(
+                                    first = index == 0,
+                                    last = index == members.lastIndex,
                                     client = client,
                                     depth = depth,
                                     serverHost = host,
@@ -2685,7 +2766,9 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                                     onOpenChat = { openPrivateChat(client) },
                                     unreadCount = chatRevision.let {
                                         backend.unreadChatMessages(backend.privateChatKey(client))
-                                    }
+                                    },
+                                    streamViewers = stream?.viewers ?: -1,
+                                    onWatchStream = stream?.let { active -> { screenSharing.watch(active) } }
                                 )
                             }
                         }
@@ -2693,6 +2776,8 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                 }
             }
         }
+
+        ScreenShareError(screenSharing, screenState)
 
         openChatConversation?.let { chat ->
             Ts3ConversationDialog(
@@ -2726,11 +2811,19 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
 
         fullscreenInfo?.let { FullscreenInfoDialog(it) { fullscreenInfo = null } }
 
+        sharingInvite?.let { profile ->
+            InviteQrDialog(profile, ::inviteLinkForProfile,
+                onShareLink = { shareServerProfile(context, it) },
+                onDismiss = { sharingInvite = null })
+        }
+
         if (inviteLinkDialogOpen) {
             AlertDialog(
                 onDismissRequest = {
-                    inviteLinkDialogOpen = false
-                    inviteLinkError = null
+                    if (!inviteResolving) {
+                        inviteLinkDialogOpen = false
+                        inviteLinkError = null
+                    }
                 },
                 title = {
                     Text(stringResource(R.string.ui_004))
@@ -2746,6 +2839,7 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                         )
 
                         OutlinedTextField(
+                            enabled = !inviteResolving,
                             value = inviteLinkText,
                             onValueChange = {
                                 inviteLinkText = it
@@ -2765,10 +2859,26 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                             },
                             modifier = Modifier.fillMaxWidth()
                         )
+                        OutlinedButton(
+                            enabled = !inviteResolving,
+                            onClick = {
+                                qrScanner.launch(ScanOptions().apply {
+                                    setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                    setPrompt(scanPrompt)
+                                    setBeepEnabled(false)
+                                    setOrientationLocked(false)
+                                })
+                            }, modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.QrCodeScanner, null, Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.invite_scan_qr))
+                        }
                     }
                 },
                 confirmButton = {
                     TextButton(
+                        enabled = !inviteResolving && inviteLinkText.isNotBlank(),
                         onClick = {
                             val normalized = inviteLinkText.trim()
                             val uri =
@@ -2776,36 +2886,45 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                                     Uri.parse(normalized)
                                 }.getOrNull()
 
+                            inviteResolving = true
                             scope.launch {
-                                val parsed = uri?.let { resolveTeamSpeakInvite(it) }
-                                if (parsed == null) {
-                                    inviteLinkError = "Unable to resolve invite. Check the link and ensure the TeamSpeak invitation has not expired."
-                                } else {
-                                    val imported = importSharedServerInvite(profileStore, parsed)
-                                    if (imported == null) {
-                                        inviteLinkError = "Could not import this invite link."
+                                try {
+                                    val parsed = uri?.let { resolveTeamSpeakInvite(it) }
+                                    if (parsed == null) {
+                                        inviteLinkError = resolveError
                                     } else {
-                                        inviteLinkDialogOpen = false
-                                        inviteLinkText = ""
-                                        inviteLinkError = null
-                                        currentProfileId = imported.id
-                                        host = imported.host
-                                        port = imported.port.toString()
-                                        refreshProfiles()
-                                        status = "Server imported: ${imported.displayName}"
-                                        if (imported.name.isBlank() && imported.serverName.isBlank()) {
-                                            probeServerName(imported)
+                                        val imported = importSharedServerInvite(profileStore, parsed)
+                                        if (imported == null) {
+                                            inviteLinkError = importError
+                                        } else {
+                                            inviteLinkDialogOpen = false
+                                            inviteLinkText = ""
+                                            inviteLinkError = null
+                                            currentProfileId = imported.id
+                                            host = imported.host
+                                            port = imported.port.toString()
+                                            refreshProfiles()
+                                            status = "Server imported: ${imported.displayName}"
+                                            if (imported.name.isBlank() && imported.serverName.isBlank()) {
+                                                probeServerName(imported)
+                                            }
                                         }
                                     }
-                                }
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    Log.w("TS3X_INVITE", "Invite import failed: " + error.javaClass.simpleName)
+                                    inviteLinkError = importError
+                                } finally { inviteResolving = false }
                             }
                         }
                     ) {
-                        FittedControlLabel(R.string.ui_003)
+                        if (inviteResolving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else FittedControlLabel(R.string.ui_003)
                     }
                 },
                 dismissButton = {
-                    TextButton(
+                    TextButton(enabled = !inviteResolving,
                         onClick = {
                             inviteLinkDialogOpen = false
                             inviteLinkError = null
@@ -3062,6 +3181,10 @@ fun TeamSpeakApp(incomingIntentState: State<IncomingInviteDelivery?>) {
                 SettingsDialog(
                     backend = backend,
                     connected = connected,
+                    onPreviewUpdate = {
+                        previewUpdate = true
+                        showSettings = false
+                    },
                     onDismiss = {
                         showSettings = false
                         syncLowMonitoring()
@@ -3152,7 +3275,8 @@ private fun ServerIconBadge(
 
 @Composable
 private fun SavedServerRow(
-
+    modifier: Modifier = Modifier,
+    onShare: () -> Unit,
     profile: SavedServerProfile,
     dragging: Boolean,
     dragOffsetPx: Float,
@@ -3166,17 +3290,22 @@ private fun SavedServerRow(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val beginDrag by rememberUpdatedState(onDragStart)
+    val moveDrag by rememberUpdatedState(onDragMove)
+    val finishDrag by rememberUpdatedState(onDragEnd)
+    val scale by animateFloatAsState(if (dragging) 1.025f else 1f, label = "Server drag")
+    val cardColor by animateColorAsState(if (dragging) GreenSurface2 else GreenSurface, label = "Server card")
     Card(
-        colors = CardDefaults.cardColors(
-            containerColor = GreenSurface
-        ),
-        modifier = Modifier
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = cardColor),
+        border = androidx.compose.foundation.BorderStroke(1.dp, GreenAccent.copy(alpha = 0.09f)),
+        modifier = modifier
             .fillMaxWidth()
             .zIndex(if (dragging) 1f else 0f)
             .graphicsLayer {
                 translationY = dragOffsetPx
-                scaleX = if (dragging) 1.025f else 1f
-                scaleY = if (dragging) 1.025f else 1f
+                scaleX = scale
+                scaleY = scale
                 shadowElevation = if (dragging) 12.dp.toPx() else 0f
             }
             .pointerInput(profile.id) {
@@ -3184,7 +3313,7 @@ private fun SavedServerRow(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     var lastY = down.position.y
                     var moved = false
-                    val held = withTimeoutOrNull(3_000L) {
+                    val held = withTimeoutOrNull(500L) {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == down.id }
@@ -3197,7 +3326,7 @@ private fun SavedServerRow(
                         false
                     }
                     if (held == null && !moved) {
-                        onDragStart()
+                        beginDrag()
                         try {
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -3205,18 +3334,18 @@ private fun SavedServerRow(
                                 if (change == null || !change.pressed) break
                                 val delta = change.position.y - lastY
                                 lastY = change.position.y
-                                if (delta != 0f) onDragMove(delta)
+                                if (delta != 0f) moveDrag(delta)
                                 change.consume()
                             }
                         } finally {
-                            onDragEnd()
+                            finishDrag()
                         }
                     }
                 }
             }
     ) {
         Column(
-            modifier = Modifier.padding(12.dp)
+            modifier = Modifier.background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.025f), Color.Transparent))).padding(14.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically
@@ -3232,6 +3361,8 @@ private fun SavedServerRow(
                 Column(Modifier.weight(1f)) {
                     Text(
                         profile.displayName,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         color = TextPrimary,
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.titleMedium
@@ -3244,7 +3375,9 @@ private fun SavedServerRow(
                 }
 
                 Text(
-                    if (profile.monitorEnabled) "● MON" else "○ MON",
+                    stringResource(if (profile.monitorEnabled) R.string.home_monitor_on else R.string.home_monitor_off),
+                    modifier = Modifier.background(if (profile.monitorEnabled) GreenAccentSoft else GreenSurface2,
+                        RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 5.dp),
                     color = if (profile.monitorEnabled) {
                         GreenAccent
                     } else {
@@ -3277,7 +3410,7 @@ private fun SavedServerRow(
                 style = MaterialTheme.typography.labelSmall
             )
 
-            Spacer(Modifier.height(9.dp))
+            Spacer(Modifier.height(12.dp))
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -3285,7 +3418,8 @@ private fun SavedServerRow(
                 Button(
                     enabled = !connecting,
                     onClick = onConnect,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     if (connecting) {
                         CircularProgressIndicator(
@@ -3297,12 +3431,17 @@ private fun SavedServerRow(
                     FittedControlLabel(if (connecting) R.string.ui_connecting else R.string.ui_connect)
                 }
 
-                OutlinedButton(onClick = onEdit) {
-                    FittedControlLabel(R.string.ui_021)
+                val actionColors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = GreenAccentSoft, contentColor = GreenAccent
+                )
+                FilledTonalIconButton(onClick = onShare, shape = RoundedCornerShape(14.dp), colors = actionColors) {
+                    Icon(Icons.Filled.Share, stringResource(R.string.invite_share_link))
                 }
-
-                TextButton(onClick = onDelete) {
-                    FittedControlLabel(R.string.ui_018)
+                FilledTonalIconButton(onClick = onEdit, shape = RoundedCornerShape(14.dp), colors = actionColors) {
+                    Icon(Icons.Filled.Edit, stringResource(R.string.ui_021))
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Filled.DeleteOutline, stringResource(R.string.ui_018), tint = TextSecondary)
                 }
             }
         }
@@ -3570,6 +3709,7 @@ private fun ServerProfileDialog(
 private fun SettingsDialog(
     backend: Ts3jBackend,
     connected: Boolean,
+    onPreviewUpdate: () -> Unit,
     onDismiss: () -> Unit,
     onSaved: (String) -> Unit
 ) {
@@ -3655,14 +3795,44 @@ private fun SettingsDialog(
             }
         }
 
-    val inputDevices = remember { backend.inputDevices() }
-    val outputDevices = remember { backend.outputDevices() }
+    var inputDevices by remember(backend) { mutableStateOf(backend.inputDevices()) }
+    var outputDevices by remember(backend) { mutableStateOf(backend.outputDevices()) }
 
     var inputId by remember { mutableStateOf(backend.preferredInputDeviceId()) }
     var outputId by remember { mutableStateOf(backend.preferredOutputDeviceId()) }
+    var changeInput by remember { mutableStateOf(false) }
+    var changeOutput by remember { mutableStateOf(false) }
+    // Refresh even when the dialog opened before a headset connected.
+    DisposableEffect(backend, context) {
+        val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val handler = Handler(Looper.getMainLooper())
+        val refresh = Runnable {
+            inputDevices = backend.inputDevices()
+            outputDevices = backend.outputDevices()
+            if (!changeInput) inputId = backend.preferredInputDeviceId()
+            if (!changeOutput) outputId = backend.preferredOutputDeviceId()
+            if (inputDevices.none { it.id == inputId }) { inputId = backend.preferredInputDeviceId(); changeInput = false }
+            if (outputDevices.none { it.id == outputId }) { outputId = backend.preferredOutputDeviceId(); changeOutput = false }
+        }
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) { changed() }
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) { changed() }
+            private fun changed() {
+                handler.removeCallbacks(refresh)
+                handler.postDelayed(refresh, 120)
+                handler.postDelayed(refresh, 1000)
+            }
+        }
+        manager.registerAudioDeviceCallback(callback, handler)
+        onDispose {
+            manager.unregisterAudioDeviceCallback(callback)
+            handler.removeCallbacks(refresh)
+        }
+    }
     var audioMode by remember {
         mutableStateOf(backend.audioInputMode())
     }
+    var processing by remember { mutableStateOf(backend.audioProcessingSettings()) }
     var voiceThreshold by remember {
         mutableFloatStateOf(
             backend.voiceActivationThreshold()
@@ -4342,6 +4512,10 @@ private fun SettingsDialog(
                     )
                 }
 
+                item {
+                    AudioProcessingCard(processing, onChange = { processing = it })
+                }
+
                 if (audioMode == AudioInputMode.ALWAYS_ON) {
                     item {
                         Column {
@@ -4368,7 +4542,7 @@ private fun SettingsDialog(
                         label = "Microphone / input device",
                         selectedId = inputId,
                         options = inputDevices,
-                        onSelected = { inputId = it }
+                        onSelected = { inputId = it; changeInput = true }
                     )
                 }
 
@@ -4377,7 +4551,15 @@ private fun SettingsDialog(
                         label = "Playback / communication device",
                         selectedId = outputId,
                         options = outputDevices,
-                        onSelected = { outputId = it }
+                        onSelected = { outputId = it; changeOutput = true }
+                    )
+                }
+
+                item {
+                    Text(
+                        stringResource(R.string.audio_bluetooth_modes_hint),
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodySmall
                     )
                 }
 
@@ -4519,6 +4701,34 @@ private fun SettingsDialog(
                     )
                 }
 
+                if (BuildConfig.DEBUG && !connected) {
+                    item {
+                        OutlinedButton(onClick = onPreviewUpdate, modifier = Modifier.fillMaxWidth(),
+                            enabled = !settingsSaving) {
+                            Text(stringResource(R.string.update_test_button))
+                        }
+                        Text(stringResource(R.string.update_test_hint), color = TextSecondary,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+
+                item {
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            scope.launch {
+                                val report = withContext(Dispatchers.IO) { ConnectionDiagnostics.audioReport() }
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "TS3X Client audio diagnostics")
+                                    putExtra(Intent.EXTRA_TEXT, report)
+                                }
+                                context.startActivity(Intent.createChooser(intent, context.getString(R.string.audio_share_diagnostics)))
+                            }
+                        }
+                    ) { Text(stringResource(R.string.audio_share_diagnostics)) }
+                }
+
                 item {
                     val dumpCount = run {
                         crashDumpGeneration
@@ -4613,8 +4823,11 @@ private fun SettingsDialog(
                     val previousNickname = backend.savedNickname().trim()
                     val selectedInputId = inputId
                     val selectedOutputId = outputId
+                    val selectedInputChanged = changeInput
+                    val selectedOutputChanged = changeOutput
                     val selectedAudioMode = audioMode
                     val selectedThreshold = voiceThreshold
+                    val selectedProcessing = processing
                     val selectedMonitoringInterval = monitoringIntervalMinutes
                     val selectedProxyMode = proxyMode
                     val selectedProxyHost = proxyHost.trim()
@@ -4632,16 +4845,16 @@ private fun SettingsDialog(
                                         backend.setClientNickname(requestedNickname)
                                     }
 
-                                val inputRoute =
-                                    backend.setPreferredInputDevice(selectedInputId)
                                 val outputRoute =
-                                    backend.setPreferredOutputDevice(selectedOutputId)
+                                    backend.setPreferredAudioDevices(selectedInputId, selectedOutputId,
+                                        selectedInputChanged, selectedOutputChanged)
                                 val audioModeResult =
                                     backend.setAudioInputSettings(
                                         selectedAudioMode,
                                         selectedThreshold
                                     )
 
+                                backend.setAudioProcessingSettings(selectedProcessing)
                                 backend.setMonitoringIntervalMinutes(
                                     selectedMonitoringInterval
                                 )
@@ -4680,7 +4893,8 @@ private fun SettingsDialog(
                                         (audioModeResult.exceptionOrNull()?.message ?: "unknown")
 
                                 route.isFailure ->
-                                    "Audio output could not be applied"
+                                    "Audio route could not be applied: " +
+                                        (route.exceptionOrNull()?.message ?: "unknown")
 
                                 selectedProxyMode != ProxyMode.NONE ->
                                     "Identity/client/audio settings saved; proxy profile saved (transport inactive)"
@@ -4928,6 +5142,9 @@ private fun LiveAudioDock(
     threshold: Float,
     nickname: String,
     ownAvatarPath: String?,
+    screenShareActive: Boolean,
+    screenShareSupported: Boolean,
+    onScreenShare: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleMute: () -> Unit,
     onPttPress: () -> Unit,
@@ -4945,7 +5162,8 @@ private fun LiveAudioDock(
         }
     }
     AudioDock(mode, stats, pttPressed, stats.inputMuted, levels, threshold, nickname,
-        ownAvatarPath, onOpenSettings, onToggleMute, onPttPress, onPttRelease)
+        ownAvatarPath, screenShareActive, screenShareSupported, onScreenShare,
+        onOpenSettings, onToggleMute, onPttPress, onPttRelease)
 }
 
 @Composable
@@ -4958,24 +5176,28 @@ private fun AudioDock(
     threshold: Float,
     nickname: String,
     ownAvatarPath: String?,
+    screenShareActive: Boolean,
+    screenShareSupported: Boolean,
+    onScreenShare: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleMute: () -> Unit,
     onPttPress: () -> Unit,
     onPttRelease: () -> Unit
 ) {
-    val panel = Color(0xFF202127)
     val mutedRed = Color(0xFFDA6672)
+    val pttPress by rememberUpdatedState(onPttPress)
+    val pttRelease by rememberUpdatedState(onPttRelease)
     Surface(
-        color = Color(0xFF131418),
-        shadowElevation = 12.dp
+        color = Color.Transparent,
+        tonalElevation = 0.dp
     ) {
         Row(
             modifier = Modifier
-                .navigationBarsPadding()
                 .fillMaxWidth()
                 .padding(horizontal = 7.dp, vertical = 6.dp)
                 .clip(RoundedCornerShape(26.dp))
-                .background(panel)
+                .background(DockSurface)
+                .border(1.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(26.dp))
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -5002,7 +5224,7 @@ private fun AudioDock(
             Column(Modifier.weight(1f)) {
                 Text(
                     nickname.ifBlank { "TS3X Client" },
-                    color = Color(0xFFF3F4F5),
+                    color = DockText,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -5020,24 +5242,29 @@ private fun AudioDock(
                     maxLines = 1
                 )
             }
+            ScreenShareDockButton(screenShareActive, screenShareSupported, onScreenShare)
             IconButton(onClick = onToggleMute, modifier = Modifier.size(36.dp)) {
                 Icon(
                     imageVector = if (micMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
                     contentDescription = if (micMuted) "Unmute" else "Mute",
-                    tint = if (micMuted) mutedRed else Color(0xFFBBC0C9)
+                    tint = if (micMuted) mutedRed else DockIcon
                 )
             }
             if (mode == AudioInputMode.PTT) {
                 Box(
                     modifier = Modifier.size(width = 66.dp, height = 36.dp)
                         .clip(RoundedCornerShape(9.dp))
-                        .background(if (pttPressed) GreenAccent else Color(0xFF36383F))
-                        .pointerInput(micMuted, onPttPress, onPttRelease) {
+                        .background(if (pttPressed) GreenAccent else DockControlSurface)
+                        .pointerInput(micMuted) {
                             awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false)
-                                if (!micMuted) onPttPress()
-                                try { waitForUpOrCancellation() }
-                                finally { if (!micMuted) onPttRelease() }
+                                val down = awaitFirstDown(requireUnconsumed = true)
+                                down.consume()
+                                try {
+                                    if (!micMuted) pttPress()
+                                    waitForUpOrCancellation()?.consume()
+                                } finally {
+                                    if (!micMuted) pttRelease()
+                                }
                             }
                         },
                     contentAlignment = Alignment.Center
@@ -5070,7 +5297,7 @@ private fun AudioDock(
                 Icon(
                     Icons.Filled.Settings,
                     contentDescription = "Audio settings",
-                    tint = Color(0xFFBBC0C9)
+                    tint = DockIcon
                 )
             }
         }
@@ -6174,7 +6401,8 @@ private fun ConversationMessageBubble(message: BackendChatMessage) {
                         ).show()
                     })
                 },
-            color = if (outgoing) GreenAccentSoft else Color(0xFF18382B),
+            color = if (outgoing) Color(0xFF215F44) else Color(0xFF203C32),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.07f)),
             shape = if (outgoing) RoundedCornerShape(
                 topStart = 17.dp, topEnd = 17.dp, bottomStart = 17.dp, bottomEnd = 4.dp
             ) else RoundedCornerShape(
@@ -6254,7 +6482,7 @@ private fun ConversationMessageBubble(message: BackendChatMessage) {
                 } else if (parsed.body.isNotBlank()) {
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        parsed.body,
+                        remember(parsed.body) { parseTs3InlineBbCode(parsed.body) },
                         color = TextPrimary,
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -6299,7 +6527,8 @@ private fun Ts3ConversationDialog(
     val messages = remember(chat.conversationKey, revision) {
         backend.chatMessages(chat.conversationKey)
     }
-    var draft by remember(chat.conversationKey) { mutableStateOf("") }
+    var draft by rememberSaveable(chat.conversationKey, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    var formatMenu by remember { mutableStateOf(false) }
     var sending by remember(chat.conversationKey) { mutableStateOf(false) }
     var sendError by remember(chat.conversationKey) { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
@@ -6310,12 +6539,19 @@ private fun Ts3ConversationDialog(
             backend.privateChatRecipient(chat.conversationKey, chat.peerClientId) != null
         else -> false
     }
-    LaunchedEffect(chat.conversationKey, messages.size) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    var lastMessageCount by remember(chat.conversationKey) { mutableIntStateOf(0) }
+    LaunchedEffect(chat.conversationKey, messages.lastOrNull()?.id) {
+        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        if (messages.isNotEmpty() && (lastMessageCount == 0 ||
+                lastVisible >= lastMessageCount - 2 || messages.last().outgoing)) {
+            if (lastMessageCount == 0) listState.scrollToItem(messages.lastIndex)
+            else listState.animateScrollToItem(messages.lastIndex)
+        }
+        lastMessageCount = messages.size
     }
     fun send() {
-        if (sending || !maySend || draft.isBlank()) return
-        val content = draft.trim()
+        if (sending || !maySend || draft.text.isBlank()) return
+        val content = draft.text.trim()
         if (content.toByteArray(Charsets.UTF_8).size > 8192) {
             sendError = "Message exceeds 8192 bytes"
             return
@@ -6327,18 +6563,18 @@ private fun Ts3ConversationDialog(
                 backend.sendChatMessage(chat.conversationKey, content, chat.peerClientId)
             }
             sending = false
-            result.onSuccess { draft = "" }
+            result.onSuccess { draft = TextFieldValue("") }
                 .onFailure { sendError = it.message ?: "Message delivery failed" }
         }
     }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.82f),
-            shape = RoundedCornerShape(20.dp), color = GreenSurface2
+            modifier = Modifier.fillMaxWidth(0.97f).fillMaxHeight(0.94f),
+            shape = RoundedCornerShape(24.dp), color = DarkGreen
         ) {
             Column(Modifier.fillMaxSize()) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                    Modifier.fillMaxWidth().background(GreenSurface).padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(Icons.Filled.ChatBubbleOutline, contentDescription = null, tint = GreenAccent)
@@ -6395,25 +6631,42 @@ private fun Ts3ConversationDialog(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                 }
                 Row(
-                    Modifier.fillMaxWidth().padding(10.dp),
+                    Modifier.fillMaxWidth().background(GreenSurface).padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedTextField(
-                        value = draft, onValueChange = { draft = it; sendError = null },
-                        modifier = Modifier.weight(1f),
-                        enabled = maySend && !sending,
-                        placeholder = { Text(localizedLabel("Message", "Nachricht", "Сообщение")) },
-                        maxLines = 4,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { send() })
-                    )
+                    Box {
+                        val formattingDescription = stringResource(R.string.chat_format)
+                        TextButton(onClick = { formatMenu = true }, enabled = maySend && !sending,
+                            contentPadding = PaddingValues(4.dp), modifier = Modifier.width(42.dp).semantics { contentDescription = formattingDescription }) {
+                            Text("Aa", fontWeight = FontWeight.SemiBold)
+                        }
+                        DropdownMenu(expanded = formatMenu, onDismissRequest = { formatMenu = false }) {
+                            ChatFormat.entries.forEach { format ->
+                                DropdownMenuItem(text = { Text(stringResource(format.label)) },
+                                    onClick = { draft = applyChatFormat(draft, format); formatMenu = false })
+                            }
+                        }
+                    }
+                    val toolbar = rememberChatSelectionToolbar { draft = applyChatFormat(draft, it) }
+                    CompositionLocalProvider(LocalTextToolbar provides toolbar) {
+                        OutlinedTextField(
+                            value = draft, onValueChange = { draft = it; sendError = null },
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.weight(1f),
+                            enabled = maySend && !sending,
+                            placeholder = { Text(localizedLabel("Message", "Nachricht", "Сообщение")) },
+                            maxLines = 4,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { send() })
+                        )
+                    }
                     Spacer(Modifier.width(6.dp))
-                    IconButton(
-                        enabled = maySend && draft.isNotBlank() && !sending,
+                    FilledIconButton(
+                        enabled = maySend && draft.text.isNotBlank() && !sending,
                         onClick = { send() }
                     ) {
                         Icon(Icons.Filled.Send, contentDescription =
-                            localizedLabel("Send", "Senden", "Отправить"), tint = GreenAccent)
+                            localizedLabel("Send", "Senden", "Отправить"))
                     }
                 }
             }
@@ -6434,12 +6687,14 @@ private fun ChannelDetailsCard(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp),
-        colors = CardDefaults.cardColors(containerColor = GreenSurface2)
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = GreenSurface2),
+        border = androidx.compose.foundation.BorderStroke(1.dp, GreenAccent.copy(alpha = .12f))
     ) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 92.dp)
+                .heightIn(min = if (image != null) 92.dp else 56.dp)
         ) {
             if (image != null) {
                 AsyncImage(
@@ -6459,20 +6714,19 @@ private fun ChannelDetailsCard(
                 onClick = onOpenChat,
                 modifier = Modifier.align(Alignment.TopEnd).padding(2.dp)
             ) {
-                BadgedBox(badge = {
-                    if (unreadCount > 0) Badge { Text(if (unreadCount > 99) "99+" else unreadCount.toString()) }
-                }) {
+                Box {
                     Icon(Icons.Filled.ChatBubbleOutline, contentDescription =
-                        localizedLabel("Channel chat", "Kanalchat", "Чат канала"), tint = GreenAccent)
+                        localizedLabel("Channel chat", "Kanalchat", "Чат канала"),
+                        modifier = Modifier.padding(end = if (unreadCount > 0) 12.dp else 0.dp,
+                            top = if (unreadCount > 0) 6.dp else 0.dp), tint = GreenAccent)
+                    CountBubble(unreadCount, Modifier.align(Alignment.TopEnd), animated = false,
+                        description = stringResource(R.string.chat_unread, unreadCount))
                 }
             }
             Column(
                 Modifier.padding(start = 14.dp, top = 14.dp, bottom = 14.dp, end = 62.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (channel.iconId != 0L) {
-                        Text("◆ ", color = GreenAccent)
-                    }
                     Text(
                         channel.name,
                         fontWeight = FontWeight.Bold,
@@ -6480,7 +6734,7 @@ private fun ChannelDetailsCard(
                     )
                     if (channel.hasPassword) {
                         Spacer(Modifier.width(8.dp))
-                        Text("🔒", style = MaterialTheme.typography.labelMedium)
+                        Icon(Icons.Filled.Lock, null, Modifier.size(16.dp), tint = TextSecondary)
                     }
                 }
 
@@ -6522,15 +6776,37 @@ private fun ChannelRow(
     onDoubleClick: () -> Unit
 ) {
     val backgroundImage = channelImageUrl(channel)
+    val nested = depth > 0
+    val select by rememberUpdatedState(onSelect)
+    val join by rememberUpdatedState(onDoubleClick)
 
     Box(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(4.dp))
+            .padding(start = channelTreeIndent(depth))
+            .clip(RoundedCornerShape(10.dp))
+            // Every ordinary channel has a card, including channels without a banner
+            // and channels whose banner is still loading.
+            .background(GreenSurface)
+            .drawWithContent {
+                drawContent()
+                if (nested) {
+                    val edgeHeight = 8.dp.toPx().coerceAtMost(size.height)
+                    if (edgeHeight > 0f) drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, DarkGreen.copy(alpha = .65f)),
+                            startY = size.height - edgeHeight,
+                            endY = size.height
+                        ),
+                        topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - edgeHeight),
+                        size = androidx.compose.ui.geometry.Size(size.width, edgeHeight)
+                    )
+                }
+            }
             .pointerInput(channel.id) {
                 detectTapGestures(
-                    onTap = { onSelect() },
-                    onDoubleTap = { onDoubleClick() }
+                    onTap = { select() },
+                    onDoubleTap = { join() }
                 )
             }
     ) {
@@ -6561,77 +6837,68 @@ private fun ChannelRow(
                     }
                 )
                 .padding(
-                    start = (12 + depth * 18).dp,
+                    // Nested leaves no longer reserve a blank expander slot. The
+                    // card itself supplies the hierarchy indent, with a modest text inset.
+                    start = 12.dp,
                     end = 12.dp,
-                    top = 10.dp,
-                    bottom = 8.dp
+                    top = if (nested) 12.dp else 10.dp,
+                    bottom = if (nested) 12.dp else 8.dp
                 )
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .width(24.dp)
-                        .then(
-                            if (hasChildren) Modifier.clickable(onClick = onToggleCollapse)
-                            else Modifier
-                        ),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    Text(
-                        when {
-                            !hasChildren -> ""
-                            isCollapsed -> "▸"
-                            else -> "▾"
-                        },
-                        color = GreenAccent,
-                        fontWeight = FontWeight.Bold
-                    )
+            Row(verticalAlignment = Alignment.Top) {
+                if (hasChildren) {
+                    val angle by animateFloatAsState(if (isCollapsed) -90f else 0f, label = "Channel expansion")
+                    Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp))
+                        .background(GreenSurface2.copy(alpha = .65f))
+                        .clickable(onClick = onToggleCollapse), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.ExpandMore,
+                            stringResource(if (isCollapsed) R.string.channel_expand else R.string.channel_collapse),
+                            Modifier.rotate(angle).size(20.dp), tint = GreenAccent)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                } else if (!nested) Spacer(Modifier.width(40.dp))
+
+                Column(Modifier.weight(1f)) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = if (hasChildren) 32.dp else 22.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            channel.name.ifBlank { "Channel " + channel.id },
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        if (channel.hasPassword) {
+                            Icon(Icons.Filled.Lock, null, Modifier.size(15.dp), tint = TextSecondary)
+                        }
+
+                        if (memberCount > 0) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(memberCount.toString(), color = TextSecondary, style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.background(GreenSurface2, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 7.dp, vertical = 3.dp))
+                        }
+                    }
+
+                    if (channel.topic.isNotBlank()) {
+                        Text(
+                            channel.topic,
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
                 }
-
-                if (isCurrent) {
-                    Text("● ", color = GreenAccent, style = MaterialTheme.typography.labelSmall)
-                }
-
-                if (channel.iconId != 0L) {
-                    Text("◆ ", color = GreenAccent)
-                }
-
-                Text(
-                    channel.name.ifBlank { "Channel ${channel.id}" },
-                    color = TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-
-                if (channel.hasPassword) {
-                    Text("🔒 ", style = MaterialTheme.typography.labelSmall)
-                }
-
-                if (memberCount > 0) {
-                    Spacer(Modifier.width(6.dp))
-                    Text("$memberCount", color = TextSecondary)
-                }
-
-                Spacer(Modifier.width(8.dp))
-                Text("›", color = GreenAccent)
             }
-
-            if (channel.topic.isNotBlank()) {
-                Text(
-                    channel.topic,
-                    color = TextSecondary,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 22.dp, top = 2.dp)
-                )
-            }
-
 
         }
     }
 
-    HorizontalDivider(color = Color(0xFF19392A))
+    Spacer(Modifier.height(2.dp))
 }
 
 
@@ -6646,6 +6913,8 @@ private fun countryFlagEmoji(code: String): String {
 
 @Composable
 private fun ChannelMemberRow(
+    first: Boolean,
+    last: Boolean,
     client: BackendClient,
     depth: Int,
     serverHost: String,
@@ -6656,14 +6925,24 @@ private fun ChannelMemberRow(
     backend: Ts3jBackend,
     activeVoiceState: State<Set<Int>>,
     onOpenChat: () -> Unit,
-    unreadCount: Int
+    unreadCount: Int,
+    streamViewers: Int,
+    onWatchStream: (() -> Unit)?
 ) {
     val transmitting by remember(client.id, activeVoiceState) {
         derivedStateOf { client.id in activeVoiceState.value }
     }
-    Box(Modifier.padding(start = (12 + depth * 18).dp, end = 12.dp)) {
+    val shape = RoundedCornerShape(
+        topStart = if (first) 12.dp else 0.dp, topEnd = if (first) 12.dp else 0.dp,
+        bottomStart = if (last) 12.dp else 0.dp, bottomEnd = if (last) 12.dp else 0.dp
+    )
+    Column(Modifier.padding(start = channelTreeIndent(depth) + 12.dp, end = 12.dp,
+            bottom = if (last) 6.dp else 0.dp)
+        .clip(shape).background(Brush.horizontalGradient(listOf(MemberSurfaceStart, MemberSurfaceEnd)))) {
         TeamSpeakClientRow(client, serverHost, serverPort, avatarCacheRevision, groupIconIds,
-            roleIconRevision, backend, transmitting, onOpenChat, unreadCount)
+            roleIconRevision, backend, transmitting, onOpenChat, unreadCount, streamViewers, onWatchStream)
+        if (!last) Spacer(Modifier.padding(start = 42.dp, end = 8.dp).fillMaxWidth().height(1.dp)
+            .background(Brush.horizontalGradient(listOf(Color.Transparent, GreenAccent.copy(alpha = 0.3f), Color.Transparent))))
     }
 }
 
@@ -6678,7 +6957,9 @@ private fun TeamSpeakClientRow(
     backend: Ts3jBackend,
     isTransmitting: Boolean,
     onOpenChat: () -> Unit,
-    unreadCount: Int
+    unreadCount: Int,
+    streamViewers: Int,
+    onWatchStream: (() -> Unit)?
 ) {
     val context = LocalContext.current
     var menuExpanded by remember(client.id, serverHost, serverPort) { mutableStateOf(false) }
@@ -6710,7 +6991,7 @@ private fun TeamSpeakClientRow(
     Row(
         modifier = Modifier.fillMaxWidth()
             .clickable { menuExpanded = true }
-            .padding(start = 24.dp, end = 4.dp, top = 6.dp, bottom = 4.dp),
+            .padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -6802,6 +7083,11 @@ private fun TeamSpeakClientRow(
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium
             )
+            if (unreadCount > 0) {
+                Spacer(Modifier.width(5.dp))
+                CountBubble(unreadCount, modifier = Modifier.clickable(onClick = onOpenChat),
+                    description = stringResource(R.string.chat_unread, unreadCount), animated = false)
+            }
             if (client.isAway) {
                 Spacer(Modifier.width(4.dp))
                 val message = client.awayMessage.ifBlank { "Отошёл" }
@@ -6815,6 +7101,7 @@ private fun TeamSpeakClientRow(
                 val afkColor = TextSecondary
                 Text(
                     text = afkLabel,
+                    modifier = Modifier.widthIn(max = 76.dp),
                     maxLines = 1,
                     overflow = TextOverflow.Clip,
                     color = if (codePointCount > 15) Color.Unspecified else afkColor,
@@ -6835,6 +7122,7 @@ private fun TeamSpeakClientRow(
                 modifier = Modifier.size(15.dp), tint = TextSecondary)
             Spacer(Modifier.width(6.dp))
         }
+        if (onWatchStream != null) StreamMemberButton(streamViewers, onWatchStream)
         val roleIcons = client.serverGroupIds.mapNotNull { groupIconIds[it] }
             .filter { it != 0L }.distinct().take(3)
         val flag = countryFlagEmoji(client.countryCode)
@@ -7495,6 +7783,7 @@ private fun SpacerRow(
 ) {
     val clickableModifier = Modifier
         .fillMaxWidth()
+        .padding(start = channelTreeIndent(depth))
         .then(
             if (onOpen != null) {
                 Modifier.combinedClickable(onClick = onOpen, onDoubleClick = onDoubleClick)
@@ -7510,7 +7799,7 @@ private fun SpacerRow(
                     .height(18.dp)
                     .padding(
                         start =
-                            (8 + depth * 18).dp,
+                            8.dp,
                         end = 8.dp
                     )
             ) {
@@ -7545,7 +7834,7 @@ private fun SpacerRow(
                 modifier = clickableModifier
                     .padding(
                         start =
-                            (8 + depth * 18).dp,
+                            8.dp,
                         end = 8.dp,
                         top = 7.dp,
                         bottom = 7.dp
@@ -7610,7 +7899,7 @@ private fun SpacerRow(
                     .heightIn(min = 34.dp)
                     .padding(
                         start =
-                            (8 + depth * 18).dp,
+                            8.dp,
                         end = 8.dp,
                         top = 7.dp,
                         bottom = 7.dp

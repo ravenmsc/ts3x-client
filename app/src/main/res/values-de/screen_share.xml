@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="screen_share_same_channel">Wechsle zum Kanal des Senders, um diese Übertragung anzusehen.</string>
+    <string name="screen_share">Bildschirm teilen</string>
+    <string name="screen_share_stop">Übertragung beenden</string>
+    <string name="screen_share_watch">Übertragung ansehen</string>
+    <string name="screen_sharing_active">Bildschirmübertragung aktiv</string>
+    <string name="screen_sharing_notification">Zuschauer in deinem Kanal können deinen Bildschirm sehen. Tippe auf Übertragung beenden, um die Freigabe zu stoppen.</string>
+    <string name="screen_share_unsupported">Dieser Server unterstützt kein TS6-P2P-Streaming (STREAM_P2P).</string>
+    <string name="screen_share_connecting">Verbindung zur Übertragung…</string>
+    <string name="screen_share_close">Übertragung schließen</string>
+    <string name="screen_share_error">Bildschirmübertragung</string>
+    <string name="screen_share_viewers">Zuschauer: %1$d</string>
+    <string name="screen_share_viewers_unknown">Zuschauerzahl nicht verfügbar</string>
+    <string name="screen_share_setup">Übertragungseinstellungen</string>
+    <string name="screen_share_start">Übertragung starten</string>
+    <string name="screen_share_system_audio">Systemaudio teilen</string>
+    <string name="screen_share_audio_hint">Erlaubte Medien- und Spieltöne anderer Apps, auch bei Freigabe einer einzelnen App. Mikrofon und Sprachchat bleiben getrennt.</string>
+    <string name="screen_share_audio_unavailable">Die Systemaudioaufnahme erfordert Android 10 oder neuer.</string>
+    <string name="screen_share_quality_hint">Bitraten und Bildrate sind Höchstwerte pro Zuschauer. Die Qualität hängt vom Gerät und der Verbindung ab.</string>
+    <string name="stream_camera">Kamera</string>
+    <string name="stream_screen">Bildschirm</string>
+    <string name="stream_front_camera">Front</string>
+    <string name="stream_rear_camera">Rückseite</string>
+    <string name="stream_quality">Qualität</string>
+    <string name="stream_microphone">Mikrofonton</string>
+    <string name="stream_microphone_hint">Das Mikrofon im Sprachkanal wird während der Übertragung stummgeschaltet. Danach wird der vorherige Zustand wiederhergestellt.</string>
+    <string name="stream_application">App</string>
+    <string name="stream_full_screen">Ganzer Bildschirm</string>
+    <string name="stream_capture_area">Aufnahmebereich</string>
+    <string name="stream_app_picker_hint">Wähle im Android-Dialog eine einzelne App aus.</string>
+    <string name="stream_app_unavailable">Die Aufnahme einzelner Apps erfordert Android 14 oder neuer.</string>
+    <string name="stream_permissions">Erlaube den Zugriff auf Kamera oder Mikrofon oder ändere die Übertragungseinstellungen.</string>
+    <string name="stream_camera_unavailable">Die ausgewählte Kamera ist nicht verfügbar.</string>
+    <string name="stream_camera_active">Kameraübertragung aktiv</string>
+    <string name="stream_camera_notification">Zuschauer in deinem Kanal können deine Kamera sehen. Beende die Übertragung über die Stopp-Schaltfläche.</string>
+    <string name="stream_mic_locked">Das Mikrofon wird für die Kameraübertragung verwendet. Beende sie, um das Mikrofon im Sprachchat zu aktivieren.</string>
+    <string name="stream_preset_audio_rate">%1$d kbit/s</string>
+</resources>

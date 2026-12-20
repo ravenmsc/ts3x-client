@@ -45,6 +45,20 @@ internal object ConnectionDiagnostics {
         }
     }
 
+    fun audioReport(): String = synchronized(lock) {
+        buildString {
+            appendLine("TS3X Client audio routing diagnostics")
+            appendLine("Version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            appendLine("Android: ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT}")
+            appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine()
+            val events = runCatching { file?.readLines().orEmpty() }.getOrDefault(emptyList())
+                .filter { " audio." in it }.takeLast(500)
+            if (events.isEmpty()) appendLine("No audio route events recorded")
+            else events.forEach { appendLine(it) }
+        }
+    }
+
     fun network(context: Context, label: String) {
         val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val active = manager?.activeNetwork

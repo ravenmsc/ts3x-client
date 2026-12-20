@@ -1,0 +1,44 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="update_available">Доступно обновление</string>
+    <string name="update_version">Версия %1$s доступна для загрузки.</string>
+    <string name="update_later">Позже</string>
+    <string name="update_open">Открыть релиз</string>
+    <string name="invite_qr_title">Приглашение на сервер</string>
+    <string name="invite_qr_failed">Не удалось создать QR-код. Ссылкой всё ещё можно поделиться.</string>
+    <string name="invite_include_password">Включить пароль сервера</string>
+    <string name="invite_password_warning">Любой, у кого есть ссылка или QR-код, сможет прочитать пароль.</string>
+    <string name="invite_share_link">Поделиться ссылкой</string>
+    <string name="invite_qr_invalid">Недействительный или слишком большой QR-код.</string>
+    <string name="invite_scan_prompt">Отсканируйте QR-код приглашения</string>
+    <string name="invite_scan_qr">Сканировать QR-код</string>
+    <string name="home_add_server">Добавить сервер</string>
+    <string name="audio_processing">Обработка микрофона</string>
+    <string name="audio_noise">Шумоподавление</string>
+    <string name="audio_noise_hint">Уменьшает фоновый шум.</string>
+    <string name="audio_echo">Эхоподавление</string>
+    <string name="audio_echo_hint">Уменьшает попадание звука динамика в микрофон.</string>
+    <string name="audio_gain">Автоматическое усиление</string>
+    <string name="audio_gain_hint">Автоматически регулирует усиление микрофона.</string>
+    <string name="audio_device_effects_hint">Эффекты зависят от устройства и способа маршрутизации звука.</string>
+    <string name="audio_effect_unavailable">Не поддерживается на этом устройстве.</string>
+    <string name="channel_expand">Развернуть каналы</string>
+    <string name="channel_collapse">Свернуть каналы</string>
+    <string name="chat_unread">Непрочитанных сообщений: %1$d</string>
+    <string name="chat_bold">Жирный</string>
+    <string name="chat_italic">Курсив</string>
+    <string name="chat_underline">Подчёркнутый</string>
+    <string name="chat_strike">Зачёркнутый</string>
+    <string name="chat_format">Форматирование текста</string>
+    <string name="home_monitor_on">МОН</string>
+    <string name="home_monitor_off">ВЫКЛ</string>
+    <string name="invite_resolve_failed">Не удалось обработать приглашение. Проверьте ссылку и срок её действия.</string>
+    <string name="invite_import_failed">Не удалось импортировать приглашение.</string>
+    <string name="server_name_fallback">Сервер</string>
+    <string name="update_test_button">Тест уведомления об обновлении</string>
+    <string name="update_test_hint">Показать локальное уведомление без проверки или публикации релиза.</string>
+    <string name="update_test_title">Доступно обновление (тест)</string>
+    <string name="update_test_no_download">Это тест — APK для загрузки нет.</string>
+    <string name="audio_bluetooth_modes_hint">Bluetooth headset (calls) использует микрофон гарнитуры. Bluetooth audio (stereo) использует микрофон телефона или другой локальный вход. В режиме звонка классический Bluetooth может работать в моно; стерео с микрофоном гарнитуры требует совместимого оборудования.</string>
+    <string name="audio_share_diagnostics">Поделиться диагностикой звука</string>
+</resources>

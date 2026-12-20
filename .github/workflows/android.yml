@@ -5,17 +5,32 @@ on:
     branches: [main, dev]
   pull_request:
   workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
+
+# Stop obsolete runs on the same branch or PR to reduce redundant downloads.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   build:
     # Keep the runner image stable instead of following ubuntu-latest migrations.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      version_code: ${{ steps.package.outputs.version_code }}
+    env:
+      # Use Google's publicly hosted Maven Central mirror only in CI.
+      TS3X_CI_MAVEN_MIRROR: 'true'
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Set up Java for Android SDK tools
         uses: actions/setup-java@v5
@@ -52,11 +67,17 @@ jobs:
           java-version: '17'
 
       - uses: gradle/actions/setup-gradle@v5
+        with:
+          # Long-lived dev builds must be able to populate their own cache.
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' }}
 
-      - name: Test, lint and build unsigned release
+      - name: Verify interactive guide
+        run: node tools/test_guide.js
+
+      - name: Test, lint and build Beta and unsigned release
         id: build
         # Also works when a Windows upload did not preserve gradlew's executable bit.
-        run: bash ./gradlew --no-daemon :protocol:test :ts3j:test :app:lintDebug :app:assembleRelease
+        run: bash ./gradlew --no-daemon :app:testDebugUnitTest :protocol:test :ts3j:test :app:lintDebug :app:assembleDebug :app:assembleRelease
 
       - name: Save reports
         if: ${{ always() && steps.build.outcome != 'skipped' }}
@@ -66,12 +87,75 @@ jobs:
           if-no-files-found: ignore
           path: |
             app/build/reports/lint-results-debug.*
+            app/build/reports/tests/
             protocol/build/reports/tests/
             ts3j/build/reports/tests/
+
+      - name: Prepare and validate versioned APKs
+        id: package
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          python3 tools/test_package_ci_apks.py
+          python3 tools/package_ci_apks.py --tag "$RELEASE_TAG" --output ci-apks
+          # Check that the debug APK is installable with its debug signature and
+          # the release APK has not accidentally been signed by a production key.
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify ci-apks/*-beta.apk
+          if "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify ci-apks/*-unsigned.apk; then
+            echo "::error::Expected an unsigned production APK"
+            exit 1
+          fi
 
       - name: Save unsigned release APK
         uses: actions/upload-artifact@v6
         with:
-          name: TS3X-Client-0.10.2-542-unsigned
-          path: app/build/outputs/apk/release/*.apk
+          name: TS3X-Client-${{ steps.package.outputs.version }}-${{ steps.package.outputs.version_code }}-unsigned
+          path: ci-apks/*-unsigned.apk
           if-no-files-found: error
+
+      - name: Save signed Beta APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: TS3X-Client-${{ steps.package.outputs.version }}-${{ steps.package.outputs.version_code }}-beta
+          path: ci-apks/*-beta.apk
+          if-no-files-found: error
+
+  publish-apks:
+    # A published release or a manual rerun on its tag, never a branch/PR.
+    if: ${{ github.ref_type == 'tag' && (github.event_name == 'release' || github.event_name == 'workflow_dispatch') }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: TS3X-Client-${{ needs.build.outputs.version }}-${{ needs.build.outputs.version_code }}-unsigned
+          path: release-apks
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: TS3X-Client-${{ needs.build.outputs.version }}-${{ needs.build.outputs.version_code }}-beta
+          path: release-apks
+
+      - name: Attach CI APKs to the existing GitHub release
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Never create a release implicitly or replace the owner's signed APK.
+          existing="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')"
+          for apk in release-apks/*-unsigned.apk release-apks/*-beta.apk; do
+            test -f "$apk"
+            name="$(basename "$apk")"
+            if grep -Fxq -- "$name" <<< "$existing"; then
+              echo "Already attached: $name"
+            else
+              gh release upload "$RELEASE_TAG" "$apk"
+            fi
+          done

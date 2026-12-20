@@ -25,6 +25,9 @@ public class HeartbeatRegressionTest {
         final ExecutorService events = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r); t.setDaemon(true); return t;
         });
+        final com.github.manevolent.ts3j.protocol.packet.transformation.PacketTransformation serverCrypto =
+                new com.github.manevolent.ts3j.protocol.packet.transformation.PacketTransformation(new byte[20], new byte[8]);
+        final java.util.Map<Integer, byte[]> encryptedPackets = new java.util.HashMap<>();
         volatile boolean answerPings;
         volatile int firstReadTimeout;
         QuietSocket(boolean answer) { answerPings = answer; setCommandExecutorService(events); }
@@ -49,7 +52,15 @@ public class HeartbeatRegressionTest {
             ServerPacketHeader header = new ServerPacketHeader(); header.setPacketId(id); header.setType(body.getType());
             header.setPacketFlag(HeaderFlag.UNENCRYPTED,!encrypted);
             Packet sent = new Packet(ProtocolRole.SERVER,header);sent.setBody(body);
-            ByteBuffer wire = encrypted ? getTransformation().encrypt(sent) : sent.write(ByteBuffer.allocate(sent.getSize()));
+            // Duplicate reliable packets retransmit the original ciphertext rather
+            // than re-encrypting with the same packet counter.
+            ByteBuffer wire;
+            if (encrypted) {
+                byte[] ciphertext = encryptedPackets.computeIfAbsent(id, ignored -> serverCrypto.encrypt(sent).array());
+                wire = ByteBuffer.wrap(ciphertext.clone());
+            } else {
+                wire = sent.write(ByteBuffer.allocate(sent.getSize()));
+            }
             if (corrupt) wire.array()[wire.array().length - 1] ^= 1;
             ByteBuffer input = ByteBuffer.wrap(wire.array());
             ServerPacketHeader received = new ServerPacketHeader();received.read(input);
@@ -58,6 +69,7 @@ public class HeartbeatRegressionTest {
         void begin() throws Exception {
             setState(ClientConnectionState.CONNECTING);
             assertTrue(firstRead.await(2,TimeUnit.SECONDS));
+            setTransformation(new com.github.manevolent.ts3j.protocol.packet.transformation.PacketTransformation(new byte[20], new byte[8]));
             setState(ClientConnectionState.CONNECTED);
         }
         @Override public void close() throws IOException {

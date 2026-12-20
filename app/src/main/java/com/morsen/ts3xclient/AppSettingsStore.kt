@@ -13,6 +13,12 @@ enum class AudioInputMode {
     ALWAYS_ON
 }
 
+data class AudioProcessingSettings(
+    val noiseSuppression: Boolean = true,
+    val echoCancellation: Boolean = true,
+    val automaticGain: Boolean = false
+)
+
 data class ProxySettings(
     val mode: ProxyMode = ProxyMode.NONE,
     val host: String = "",
@@ -33,12 +39,22 @@ class AppSettingsStore(context: Context) {
     fun outputDeviceId(): Int? =
         prefs.getInt(KEY_OUTPUT_DEVICE, NO_DEVICE).takeIf { it != NO_DEVICE }
 
-    fun setInputDeviceId(id: Int?) {
-        prefs.edit().putInt(KEY_INPUT_DEVICE, id ?: NO_DEVICE).apply()
+    internal fun inputDevicePreference() = AudioPortPreference(
+        inputDeviceId(), prefs.getString("${KEY_INPUT_DEVICE}_key", null)
+    )
+
+    internal fun outputDevicePreference() = AudioPortPreference(
+        outputDeviceId(), prefs.getString("${KEY_OUTPUT_DEVICE}_key", null)
+    )
+
+    internal fun setInputDevicePreference(value: AudioPortPreference) {
+        prefs.edit().putInt(KEY_INPUT_DEVICE, value.id ?: NO_DEVICE)
+            .putString("${KEY_INPUT_DEVICE}_key", value.key).apply()
     }
 
-    fun setOutputDeviceId(id: Int?) {
-        prefs.edit().putInt(KEY_OUTPUT_DEVICE, id ?: NO_DEVICE).apply()
+    internal fun setOutputDevicePreference(value: AudioPortPreference) {
+        prefs.edit().putInt(KEY_OUTPUT_DEVICE, value.id ?: NO_DEVICE)
+            .putString("${KEY_OUTPUT_DEVICE}_key", value.key).apply()
     }
 
     fun nickname(): String =
@@ -92,6 +108,20 @@ class AppSettingsStore(context: Context) {
         prefs.edit()
             .putString(KEY_AUDIO_INPUT_MODE, mode.name)
             .putFloat(KEY_VOICE_THRESHOLD, threshold.coerceIn(0.005f, 0.50f))
+            .apply()
+    }
+
+    fun audioProcessingSettings() = AudioProcessingSettings(
+        noiseSuppression = prefs.getBoolean("audio_noise_suppression", true),
+        echoCancellation = prefs.getBoolean("audio_echo_cancellation", true),
+        automaticGain = prefs.getBoolean("audio_automatic_gain", false)
+    )
+
+    fun setAudioProcessingSettings(value: AudioProcessingSettings) {
+        prefs.edit()
+            .putBoolean("audio_noise_suppression", value.noiseSuppression)
+            .putBoolean("audio_echo_cancellation", value.echoCancellation)
+            .putBoolean("audio_automatic_gain", value.automaticGain)
             .apply()
     }
 

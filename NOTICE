@@ -13,3 +13,20 @@ See ts3j/UPSTREAM.properties for provenance and local changes.
 
 TeamSpeak is a trademark of its respective owner. TS3X Client is an independent
 project and is not affiliated with or endorsed by TeamSpeak.
+
+This product uses io.github.webrtc-sdk:android:150.7871.01 for P2P video.
+WebRTC is distributed under the BSD 3-Clause license; the SDK packaging project
+uses the MIT license. Full notices are included in app/src/main/assets/WEBRTC-NOTICE.txt.
+
+TS6 P2P command field interoperability was researched using the public
+HoneyBBQ/teamspeak-go stream protocol documentation:
+https://github.com/HoneyBBQ/teamspeak-go/blob/main/docs/streams.md
+The Android streaming implementation is original TS3X Client code.
+
+QR code generation and scanning use JourneyApps ZXing Android Embedded 4.3.0
+(https://github.com/journeyapps/zxing-android-embedded) and ZXing Core 3.4.1
+(https://github.com/zxing/zxing), distributed under the Apache License 2.0.
+
+Transport dependencies include Bouncy Castle (bcprov-jdk18on 1.87, MIT),
+dnsjava 3.7.1 (BSD 3-Clause), and Apache Commons Lang 3.20.0 (Apache 2.0).
+Their upstream license files remain distributed with the dependency JARs.
